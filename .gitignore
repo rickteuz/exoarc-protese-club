@@ -5,6 +5,7 @@
 node_modules/
 **/node_modules/
 .cloudflare/
+supabase/.temp/
 portal-config.generated.js
 portal.bundle.js
 editor-config.generated.js
