@@ -22,6 +22,16 @@ test('keeps the reference screw catalog presets', () => {
   assert.match(app, /applyScrewPreset/);
 });
 
+test('shows the autorrosqueante catalog when the screw tool is active', () => {
+  assert.match(index, /id="screwInsertDock"/);
+  assert.match(index, /id="screwInsertCards"/);
+  assert.match(index, /data-panel-tab="pins">Parafusos/);
+  assert.match(index, /data-side-action="pins"[\s\S]*<small>Parafusos<\/small>/);
+  assert.match(app, /renderScrewInsertCards/);
+  assert.match(app, /screwCatalogThumb/);
+  assert.match(app, /syncScrewInsertDock\(\)/);
+});
+
 test('maps the FDI tooth names used by the anatomical model', () => {
   for (const name of ['upper-right-central-incisor', 'upper-left-first-molar', 'lower-right-canine']) {
     assert.match(app, new RegExp(`'${name}'`));

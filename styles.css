@@ -111,6 +111,14 @@ html:not([data-theme="light"]) .brand-logo{filter:grayscale(1) brightness(0) inv
 .pill-toggle.active{background:var(--accent-soft);border-color:var(--accent);color:#ffd6c6}
 
 .canvas-instruction{position:absolute;z-index:2;top:70px;left:14px;max-width:280px;border:1px solid var(--line);border-radius:12px;background:rgba(30,16,14,.78);backdrop-filter:blur(10px);padding:8px 11px;color:var(--muted);font-size:12px;pointer-events:none}
+.screw-insert-dock{position:absolute;z-index:5;top:70px;left:14px;width:min(332px,calc(100% - 28px));padding:10px;border:1px solid var(--line);border-radius:14px;background:rgba(30,16,14,.92);backdrop-filter:blur(12px);box-shadow:0 10px 28px rgba(0,0,0,.2);pointer-events:auto}
+.screw-insert-dock[hidden]{display:none}
+.screw-insert-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 2px 8px;color:var(--ink);font-size:12px}.screw-insert-heading span{color:var(--muted);font-size:10px;font-weight:600}
+.screw-insert-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.screw-insert-card{display:grid;justify-items:center;gap:3px;min-width:0;min-height:76px;padding:5px 3px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);color:var(--muted);cursor:pointer;text-align:center;transition:background .16s,border-color .16s,color .16s,transform .16s}
+.screw-insert-card:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--ink);transform:translateY(-1px)}.screw-insert-card:focus-visible{outline:2px solid var(--ink);outline-offset:2px}.screw-insert-card.selected{border-color:var(--accent);background:rgba(207,79,36,.22);color:#fff}
+.screw-insert-card svg{display:block;width:58px;height:34px;overflow:visible}.screw-insert-card .screw-code{font-size:10px;font-weight:780;line-height:1.05}.screw-insert-card .screw-size{font-size:10px;line-height:1.05;color:inherit;opacity:.82}
+.viewport-wrap.is-screw-insert .canvas-instruction{top:166px}
 .contact-tooltip{position:absolute;z-index:12;max-width:300px;border:1px solid rgba(255,126,92,.72);border-radius:10px;background:rgba(30,16,14,.95);box-shadow:0 8px 24px rgba(0,0,0,.28);padding:9px 11px;color:var(--ink);font-size:12px;line-height:1.42;pointer-events:none;transform:translateY(-4px)}
 .contact-tooltip strong{display:block;margin-bottom:3px;color:#ff9a7b;font-size:12px}
 .contact-tooltip span{display:block;color:var(--muted)}
@@ -326,6 +334,8 @@ body,.app-shell,.workspace,.sidebar,.left-panel,.right-panel,.viewport-wrap,.vie
 }
 @container (max-width: 700px){
   .canvas-instruction{left:14px;top:120px}
+  .viewport-wrap.is-screw-insert .canvas-instruction{top:166px}
+  .screw-insert-dock{left:14px;top:70px;width:min(332px,calc(100% - 28px))}
   .dicom-stage-controls{top:120px}
   .quick-build{bottom:48px;left:14px;max-width:calc(100% - 28px)}
 }

@@ -31,7 +31,7 @@
     </div>
     <nav class="wizard-rail" aria-label="Fluxo guiado em 4 passos">
       <button type="button" class="wizard-step active" data-wizard-step="1"><span>1</span>Exame</button>
-      <button type="button" class="wizard-step" data-wizard-step="2"><span>2</span>Pinos</button>
+      <button type="button" class="wizard-step" data-wizard-step="2"><span>2</span>Parafusos</button>
       <button type="button" class="wizard-step" data-wizard-step="3"><span>3</span>Barra</button>
       <button type="button" class="wizard-step" data-wizard-step="4"><span>4</span>Exportar</button>
       <button type="button" class="wizard-next-btn icon-button" id="wizardNext" aria-label="Avançar para a próxima etapa" title="Avançar para a próxima etapa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span class="sr-only">Avançar</span></button>
@@ -105,7 +105,7 @@
         <button type="button" data-side-action="dicom" aria-controls="modelPanel" title="Abrir tomografia"><span aria-hidden="true">◉</span><small>Tomografia</small></button>
       </nav>
       <nav class="side-rail side-rail-right" aria-label="Ferramentas de planejamento">
-        <button type="button" data-side-action="pins" aria-controls="planningPanel" title="Parafusos"><span aria-hidden="true">⌖</span><small>Pinos</small></button>
+        <button type="button" data-side-action="pins" aria-controls="planningPanel" title="Parafusos"><span aria-hidden="true">⌖</span><small>Parafusos</small></button>
         <button type="button" class="active" data-side-action="structure" aria-controls="planningPanel" aria-expanded="true" title="Dimensões da estrutura"><span aria-hidden="true">▱</span><small>Estrutura</small></button>
         <button type="button" data-side-action="curve" aria-controls="planningPanel" title="Curvas da estrutura"><span aria-hidden="true">⌁</span><small>Curvas</small></button>
         <button type="button" data-side-action="fit" aria-controls="planningPanel" title="Encaixe e furos"><span aria-hidden="true">◎</span><small>Encaixe</small></button>
@@ -133,6 +133,10 @@
           </div>
         </div>
       </div>
+      <section id="screwInsertDock" class="screw-insert-dock" hidden aria-label="Escolha do parafuso para inserção">
+        <div class="screw-insert-heading"><strong>Catálogo autorrosqueante · Ø2,4 mm</strong><span>Próximas inserções</span></div>
+        <div id="screwInsertCards" class="screw-insert-cards" role="group" aria-label="Tamanhos autorrosqueantes do catálogo"></div>
+      </section>
 
       <div id="viewport" class="viewport"></div>
       <button type="button" id="quickBuildPlate" class="quick-build" hidden>Gerar prévia da estrutura</button>
@@ -264,14 +268,14 @@
       <div class="inspector-head"><div><h1>Planejamento</h1><p>Edite medidas e confira a prévia 3D.</p></div><span class="unit-badge">mm</span></div>
       <div class="inspector-tabs" role="tablist" aria-label="Etapa de edição">
         <button id="structureTab" role="tab" aria-controls="structureView" aria-selected="true" data-panel-tab="structure">Estrutura</button>
-        <button id="pinsTab" role="tab" aria-controls="pinsView" aria-selected="false" data-panel-tab="pins">Pinos</button>
+        <button id="pinsTab" role="tab" aria-controls="pinsView" aria-selected="false" data-panel-tab="pins">Parafusos</button>
       </div>
       <div class="inspector-scroll">
         <section id="structureView" role="tabpanel" aria-labelledby="structureTab"></section>
         <section id="pinsView" role="tabpanel" aria-labelledby="pinsTab" hidden>
-          <div class="inspector-section-head"><h2>Pinos e pontos</h2><p>Selecione um pino ou clique na superfície para adicionar.</p></div>
+          <div class="inspector-section-head"><h2>Parafusos e pontos</h2><p>Selecione um parafuso ou clique na superfície para adicionar.</p></div>
           <button id="quickInsertPin" class="secondary-button full-button">Inserir parafuso na arcada</button>
-          <label class="field-row screw-insert-preset-row"><span>Modelo para novos pinos</span><select id="screwInsertPreset" aria-label="Modelo de parafuso para novos pinos"><option value="catalog:2424034">2424034 · H12 mm</option></select></label>
+          <label class="field-row screw-insert-preset-row"><span>Modelo para novos parafusos</span><select id="screwInsertPreset" aria-label="Modelo de parafuso para novos parafusos"><option value="catalog:2424034">2424034 · H12 mm</option></select></label>
           <p class="help">A escolha vale para os próximos parafusos inseridos. O padrão continua sendo 2424034, 2,4 mm × 12 mm.</p>
           <div id="pinList" class="pin-list"></div>
           <section class="pin-editor">
