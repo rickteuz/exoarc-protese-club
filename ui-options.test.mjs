@@ -29,6 +29,7 @@ test('shows the autorrosqueante catalog when the screw tool is active', () => {
   assert.match(index, /data-side-action="pins"[\s\S]*<small>Parafusos<\/small>/);
   assert.match(app, /renderScrewInsertCards/);
   assert.match(app, /screwCatalogThumb/);
+  assert.match(app, /entry\.length-6/);
   assert.match(app, /syncScrewInsertDock\(\)/);
 });
 
