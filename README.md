@@ -1,65 +1,131 @@
-# Editor de estruturas — protótipo
+# ExoArc · Protese Club
 
-## Inicialização local
+Editor 3D para planejamento de estruturas protéticas com suporte a camadas STL, tomografia DICOM, marcações, pinos, revisão geométrica e integração opcional com Supabase e Cloudflare R2.
 
-1. Restaure os pacotes com `npm ci` e `npm ci --prefix geometry-deps`.
-2. Copie `.env.example` para `.env.local` e preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` do projeto ExoHG. Use somente a chave `sb_publishable_`; nunca coloque `service_role` no navegador.
-3. Compile a central com `npm run build:portal`.
-4. Sirva a pasta com `npm run serve:local` (porta 4175; use `PORT=4173` para escolher outra porta).
+> O repositório é privado: https://github.com/rickteuz/exoarc-protese-club
 
-No Supabase, permita `http://127.0.0.1:4175/portal.html` e `http://localhost:4175/portal.html` em **Auth → URL Configuration → Redirect URLs**. Cadastre também o endereço de produção antes de publicar; os links de confirmação e recuperação voltam para a URL de onde o usuário iniciou o fluxo.
+## Escopo e segurança clínica
 
-Abra http://127.0.0.1:4175/ para o editor 3D e http://127.0.0.1:4175/portal.html para login e central da clínica. Não abra os HTMLs como `file://`.
+Este projeto é uma ferramenta de planejamento e visualização. Ele não substitui avaliação profissional, validação metrológica, conferência do fabricante, aprovação clínica ou validação da fabricação. O sistema deve mostrar limitações e não inventar anatomia ausente nos arquivos enviados.
 
-## Testes
+DICOM/STL de pacientes, identificadores, credenciais e segredos não pertencem ao GitHub. Use arquivos locais ou o armazenamento clínico configurado no ambiente; nunca commite `.env.local`, `service_role`, tokens, dumps ou dados identificáveis.
 
-Execute `npm test` para rodar a suíte automatizada do editor. O workflow do GitHub executa o mesmo comando em cada push para `main` e em pull requests.
+Consulte também [`SECURITY.md`](SECURITY.md) e [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-O portal usa cadastro aberto, confirmação de e-mail conforme as configurações Auth do ExoHG e cadastro inicial do profissional/clínica. Na primeira versão, cada clínica é acessada pelo seu proprietário. Casos são registrados na central; o editor não oferece salvar ou abrir projetos `.r3d`.
+## Requisitos
 
-## Fluxo
+- Node.js 22 ou compatível com `node:test` e ES Modules.
+- npm.
+- Navegador moderno com WebGL.
+- Credenciais do projeto ExoHG somente quando o portal ou a persistência forem necessários.
 
-1. Ao abrir o editor, a aba **Estrutura** fica em destaque. **Largura da barra** e **Espessura** aparecem juntas no topo do painel de planejamento, com campo em milímetros e controle deslizante. Com uma prévia existente, arrastar qualquer uma dessas medidas atualiza a malha automaticamente após uma breve pausa; o botão manual continua disponível para repetir o cálculo.
-2. Use a anatomia demonstrativa ou importe um STL e confirme sua unidade. Para experimentar, clique em **Usar exemplo com 9 pinos**.
-3. Na aba **Pinos**, insira parafusos na ordem do percurso, na mesma arcada. O editor usa como padrão visual o modelo BMF24 fornecido, com rosca e encaixe cruzado na cabeça; há geometrias correspondentes para 6, 8, 10 e 12 mm. Comprimentos intermediários e diâmetros diferentes são adaptados proporcionalmente. O editor permite escolher medidas de catálogo (Ø1,2; Ø2,0; Ø2,3; Ø2,4; Ø2,7 mm) ou **Personalizado**. Esses valores são referências das imagens enviadas, não uma validação clínica ou uma recomendação de fabricante. Para subir ou descer um pino, use **Altura do pino**: o slider, os botões `−`/`+` e o campo em milímetros aplicam o deslocamento ao longo do eixo de inserção. `0 mm` mantém a superfície.
-   Para reposicionar, selecione um pino e use **Mover na arcada**. Clique ou arraste diretamente sobre a superfície para escolher o novo ponto; a altura aplicada é preservada e a inclinação é mantida. Habilite **Alinhar ao mudar de superfície** para recalculá-la. Esc cancela o arraste. Os campos X, Y e Z continuam disponíveis para ajuste fino, quando necessário.
-4. Selecione pontos de fixação ou apoios elevados. Na aba **Estrutura**, defina largura, espessura, diâmetro dos furos, afastamento e altura dos apoios. Em **Ø externo da arruela** e **Altura da arruela**, o sistema cria arruelas concêntricas iguais em todos os pontos. Ao importar camadas STL, nomes com gengiva, gingiva, gum, mucosa ou rebordo são sugeridos automaticamente como Gengiva. Confirme essa função no seletor da camada; se o nome não indicar a anatomia, marque a camada manualmente. A Gengiva selecionada passa a ser a base prioritária para posicionar os pinos, projetar o percurso, acompanhar o relevo e verificar contato/folga. A Arcada de referência é usada como alternativa quando nenhuma Gengiva está marcada. Alterar uma medida sinaliza que a prévia precisa ser atualizada.
-5. Clique em **Gerar prévia** ou **Atualizar prévia**. Isole a peça para conferir furos e apoios. Se houver contato com a gengiva, o editor mostra o motivo e mantém o STL bloqueado.
-   Depois de gerar, clique em **Mover no modelo 3D** e arraste os eixos ou edite X, Y, Z em milímetros. **Zerar deslocamento** retorna a peça à posição original.
-6. Quando a verificação permitir, baixe o STL de estudo; a anatomia e os pinos não fazem parte desse arquivo.
+## Instalação local
 
-**Mover** permite ajustar pelos eixos, com passo livre, 0,1, 0,01 ou 0,001 mm. Os campos numéricos mantêm seis casas na posição; isso não certifica precisão física. **Desfazer/Refazer** e Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y guardam até 50 estados de pinos e parâmetros na sessão. Use **Montar projeção com camadas STL** para carregar até 12 malhas da mesma arcada, definir a arcada de referência, ligar/desligar cada camada e ajustar a opacidade. As malhas STL importadas e o planejamento ficam na sessão do editor; exporte a estrutura pelo fluxo de STL quando a revisão permitir. Confirme a unidade antes de continuar.
+```powershell
+git clone https://github.com/rickteuz/exoarc-protese-club.git
+cd exoarc-protese-club
+npm run setup
+Copy-Item .env.example .env.local
+```
 
-Ctrl+Z também desfaz uma alteração nos campos numéricos do editor. **Gerar prévia** tenta mostrar uma peça verificável: se o motor produzir faces degeneradas, testa pequenas variações de afastamento até 0,5 mm e mostra o valor final aplicado. Quando a checagem de gengiva encontra contato, a prévia fica vermelha e o STL permanece bloqueado. A seção **Revisão** explica o próximo ajuste. Para o erro de inclinações opostas, o botão **Corrigir orientação automaticamente** alinha os parafusos consecutivos incompatíveis, preserva altura e posição, registra a alteração no histórico e tenta gerar a prévia novamente; as opções de ajuste manual e revisão do percurso continuam disponíveis.
+Preencha `.env.local` localmente:
 
-Na aba **Pinos**, selecione um ponto e use **Adicionar Fixador do mini pilar** para acrescentar uma peça em forma de copo, com interior aberto, fundo fechado e bordas arredondadas. Altura e diâmetros externos da base/borda são editáveis; parede e fundo são gerados com espessura arredondada. A transição do assento se alarga e o copo fica embutido 0,8 mm, formando uma única malha contínua com a estrutura. O Fixador do mini pilar acompanha posição e rotação do pino. O furo atravessa a estrutura de base e termina antes do fundo. Os valores iniciais são paramétricos e precisam ser confirmados com o sistema do fabricante antes de qualquer fabricação.
+```dotenv
+VITE_SUPABASE_URL=https://seu-projeto.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+VITE_EXO_R2_API_URL=https://seu-worker-r2.exemplo.workers.dev
+```
 
-“Exemplo em U” cria nove posições ilustrativas sobre a gengiva do modelo demonstrativo, quatro delas com apoios elevados. Não reproduz as dimensões nem o encaixe da peça fotografada. Os valores iniciais não constituem parâmetros clínicos.
+Use somente a chave publishable no navegador. Chaves administrativas ficam em Edge Functions, Workers ou secrets do ambiente de deploy.
 
-## Geometria
+## Desenvolvimento
 
-Manifold 3.5.4 em Web Worker une trechos sólidos ao longo de uma curva e recorta os furos. Uma malha conectada é exigida. Alterar o percurso ou parâmetros invalida a malha anterior e impede exportação desatualizada. A escala da anatomia GLB é restaurada a partir do manifesto BodyParts3D (fator original 0,025).
+```powershell
+# Editor 3D e portal local
+npm run build:portal
+npm run serve:local
+```
 
-STL não codifica unidades: as coordenadas exportadas seguem a convenção mm. O STL contém a estrutura no referencial local da arcada; a abertura visual da boca não altera o arquivo.
+Abra:
 
-A discretização adaptativa subdivide a curva conforme amostras intermediárias, comprimento máximo de 2 mm e variação de orientação. As transições usam seções circulares e âncoras com raio controlado para reduzir degraus e saliências. O alvo de 0,005–0,05 mm refere-se à flecha dos polígonos circulares e ao desvio amostrado da curva. Não é um limite comprovado do erro global da superfície. Malhas são verificadas quanto a coordenadas finitas, arestas fechadas/orientadas, faces degeneradas, volume positivo e componente único.
+- Editor: http://127.0.0.1:4175/
+- Central da clínica: http://127.0.0.1:4175/portal.html
 
-O botão **Relatório geométrico** baixa um JSON com parâmetros, dimensões, resultados e limitações. Exporte primeiro o STL para incluir no relatório o SHA-256 e tamanho do arquivo correspondente. Impressora, material e tolerância exigida permanecem nulos até serem informados e validados. Cálculos podem ser cancelados e têm limite de 90 segundos.
-O deslocamento da estrutura é aplicado ao STL e registrado no relatório em `placementMm`; a checagem amostral de contato é refeita após cada ajuste. O STL fica bloqueado enquanto a posição está sendo verificada ou quando um contato é encontrado. Ctrl+Z/Refazer também inclui o deslocamento.
+Não abra os HTMLs com `file://`. Para o portal, adicione as URLs locais e de produção em **Supabase → Auth → URL Configuration → Redirect URLs**.
 
-Ainda não há ajuste automático ao osso, detecção integral de colisão, estudo de resistência, validação de tolerâncias ou aprovação de fabricação/uso clínico. A interpolação entre pontos pode atravessar a anatomia. Um STL único não contém informação suficiente para articular as duas arcadas.
+### Comandos disponíveis
 
-A visualização agora oferece transparência da anatomia, nomes FDI dos dentes (11–47) e controles independentes para nomes dos dentes, geometria dos parafusos e números dos parafusos. Ao importar um STL, o material usa dupla face e o editor calcula os eixos principais do arquivo: o eixo mais fino vira a normal da vista **Superior**, evitando que uma arcada salva no plano XY apareça de lado ou desapareça por causa das normais. A estrutura usa amostras da superfície do STL para acompanhar suas variações e registra no relatório quantas amostras foram usadas. Antes de liberar a exportação, o worker estima a folga assinada entre os vértices da estrutura e a superfície de referência e tenta um afastamento seguro automaticamente. Quando a estimativa continua abaixo de 0,1 mm, a prévia permanece visível em vermelho para permitir o ajuste, mas o STL fica bloqueado até a folga ser revista. Materiais são diferenciados para gengiva, dentes, osso e metal. O diâmetro visual do pino pode ser alterado de 1,2 a 5 mm; o padrão segue 2,4 mm. Largura, espessura, furo, afastamento, arruela e altura dos apoios continuam ajustáveis. A checagem de contato amostra a estrutura contra a superfície de referência ou triângulos da gengiva: quando detecta contato, mostra a peça em vermelho e bloqueia o STL. Amostragem sem contato detectado não comprova folga em toda a peça. Faltam reconstrução a partir de escaneamento real e verificação volumétrica integral antes de qualquer aplicação clínica.
+| Comando | Uso |
+| --- | --- |
+| `npm run setup` | Instala dependências da aplicação e de `geometry-deps/`. |
+| `npm test` | Executa os testes automatizados do editor. |
+| `npm run build:portal` | Gera bundles e configurações locais a partir de `.env.local`. |
+| `npm run build` | Gera o portal e o worker de operações. |
+| `npm run serve:local` | Serve o editor e o portal em `127.0.0.1:4175`. |
+| `npm run serve:dicom` | Abre o harness isolado de validação DICOM em `127.0.0.1:4183`. |
+| `npm run build:operations` | Compila o worker da central de operações. |
+| `npm run serve:operations` | Executa a central de operações local. |
+| `npm run check:operations-db` | Verifica migrations e permissões do banco isolado. |
+| `npm audit --audit-level=high` | Verifica vulnerabilidades conhecidas. |
 
-## Verificação
+Os bundles `portal.bundle.js`, `editor-case.bundle.js` e arquivos `*-config.generated.js` são gerados localmente e ignorados pelo Git.
 
-`node --test build-guidance.test.mjs pin-height.test.mjs structure-placement.test.mjs plate-geometry.test.mjs precision.test.mjs ui-options.test.mjs stl-view.test.mjs surface-fit.test.mjs surface-clearance.test.mjs`: 17 testes cobrem fechamento/orientação, furos e espessura, exportação/reabertura STL, entradas inválidas, posicionamento na mandíbula articulada, estrutura curva, vistas de STL, controles de UI, projeção com arruelas na superfície e folga assinada contra o STL. Testes não constituem validação clínica ou metrológica.
+## Testes e CI
 
-## Dependências e créditos
+```powershell
+npm test
+npm audit --audit-level=high
+git diff --check
+```
 
-`npm ci --prefix geometry-deps` restaura as dependências pelo package-lock. Three.js e Manifold são servidos localmente, sem CDN no runtime. Manifold: Apache-2.0. Three.js: MIT. Modelo anatômico: veja ATRIBUICAO_MODELO.md. A licença do modelo e de suas derivações continua aplicável independentemente da licença das bibliotecas.
+O GitHub Actions executa `npm ci` e `npm test` em cada push para `main` e pull request. Testes demonstram contratos e regressões do código; não constituem validação clínica, metrológica ou de fabricação.
 
-Referência do motor: https://manifoldcad.org/docs/jsapi/documents/Using_Manifold.html
+## Organização do projeto
 
----
-📌 **Conexão Cérebro:** [[000_Hub_Protese_Club]]
+```text
+.
+├── index.html                 # entrada do editor 3D
+├── portal.html                # login e central da clínica
+├── app.js                    # orquestração da experiência 3D
+├── dicom-*.mjs/js             # volume, cortes, renderização e registro DICOM
+├── *-routing/placement/...    # domínio geométrico e posicionamento
+├── *-*.test.mjs               # testes próximos aos módulos testados
+├── assets/                    # logo oficial, modelos e referências carregadas pelo produto
+├── cloudflare/                # Workers e API R2
+├── supabase/                  # Edge Functions e migrations
+├── scripts/                   # build, servidores locais e diagnósticos
+└── docs/                      # arquitetura, contribuição e referências de revisão
+```
+
+A arquitetura detalhada está em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). As capturas e prompts de exploração visual foram retirados da raiz e estão em [`docs/reference/`](docs/reference/README.md); não são carregados em runtime.
+
+## Fluxo do editor
+
+1. Carregue a anatomia demonstrativa ou importe os STL da mesma arcada.
+2. Confirme a unidade do STL e identifique as camadas anatômicas disponíveis.
+3. Abra o DICOM, confira cortes axial/coronal/sagital e use marcações somente quando a referência estiver visível.
+4. Selecione pontos, configure pinos, largura, espessura, furos, arruelas e apoios.
+5. Gere ou atualize a prévia; revise folga, contato, orientação e o relatório geométrico.
+6. Exporte somente depois da revisão profissional. O STL de estudo não inclui anatomia nem pinos auxiliares.
+
+O motor sinaliza contatos e limitações, mas uma amostragem sem contato detectado não comprova folga em toda a peça. Ainda não há aprovação automática de fabricação, resistência ou tolerância clínica.
+
+## Banco e migrations
+
+Migrations novas devem ser adicionadas em `supabase/migrations/` com timestamp e nunca reescrever migrations já aplicadas. Dados clínicos ficam sujeitos a RLS, MFA, billing e retenção configurados no Supabase/R2.
+
+## Contribuição
+
+Leia [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md). Antes de abrir um pull request:
+
+```powershell
+git diff --check
+npm test
+npm audit --audit-level=high
+```
+
+Commits devem ser curtos e convencionais (`feat:`, `fix:`, `test:`, `docs:`, `refactor:` ou `chore:`). Não faça force-push em `main`.
+
+## Créditos e licença
+
+As bibliotecas mantêm suas próprias licenças. O modelo anatômico e suas derivações seguem a atribuição descrita em [`ATRIBUICAO_MODELO.md`](ATRIBUICAO_MODELO.md). Consulte [`PRODUCT.md`](PRODUCT.md) e [`DESIGN.md`](DESIGN.md) para contexto do produto e da interface.

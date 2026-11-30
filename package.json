@@ -1,10 +1,14 @@
 {
+  "name": "exoarc-protese-club",
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "npm ci && npm ci --prefix geometry-deps",
     "test": "node --test *.test.mjs",
+    "build": "npm run build:portal && npm run build:operations",
     "build:portal": "node scripts/build-portal.mjs",
     "serve:local": "node scripts/serve-local.mjs",
+    "serve:dicom": "node scripts/serve-dicom-validation.mjs",
     "build:operations": "node scripts/build-operations.mjs",
     "serve:operations": "node scripts/serve-operations.mjs",
     "check:operations-db": "node scripts/check-operations-db.mjs"
