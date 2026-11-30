@@ -1,12 +1,14 @@
 # Central de Operações ExoArc
 
+O runbook completo está em [`../../docs/OPERATIONS.md`](../../docs/OPERATIONS.md). Este arquivo mantém os detalhes específicos de validação, secrets e publicação do Worker.
+
 ## Validação local
 
 ```powershell
 npm run serve:operations
 npm run build:operations
 npm run build:portal
-node --test
+npm test
 ```
 
 Abra `http://127.0.0.1:4176/marco-6d8f2a/` para entrar com a credencial local de Operações. A senha fica armazenada como hash com salt fora do projeto e a sessão expira em 30 minutos. Depois do login, o servidor troca a senha por uma sessão Supabase temporária e consulta o ExoHG ao vivo através da Edge Function `exo-ops-bridge`; os tokens nunca chegam ao JavaScript. Se a conexão remota estiver indisponível, o painel entra em modo de consulta do snapshot e bloqueia alterações.

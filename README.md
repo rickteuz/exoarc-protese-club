@@ -10,7 +10,7 @@ Este projeto é uma ferramenta de planejamento e visualização. Ele não substi
 
 DICOM/STL de pacientes, identificadores, credenciais e segredos não pertencem ao GitHub. Use arquivos locais ou o armazenamento clínico configurado no ambiente; nunca commite `.env.local`, `service_role`, tokens, dumps ou dados identificáveis.
 
-Consulte também [`SECURITY.md`](SECURITY.md) e [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Consulte também [`SECURITY.md`](SECURITY.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) e o índice de [`docs/`](docs/README.md).
 
 ## Requisitos
 
@@ -98,6 +98,8 @@ O GitHub Actions executa `npm ci` e `npm test` em cada push para `main` e pull r
 ```
 
 A arquitetura detalhada está em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). As capturas e prompts de exploração visual foram retirados da raiz e estão em [`docs/reference/`](docs/reference/README.md); não são carregados em runtime.
+
+Para operar e alterar o sistema, siga os runbooks [`docs/OPERATIONS.md`](docs/OPERATIONS.md), [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md), [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) e [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md). Eles explicam os comandos, entradas, módulos, integrações, limites e diagnósticos sem substituir o código ou as migrations como fonte de verdade.
 
 ## Fluxo do editor
 

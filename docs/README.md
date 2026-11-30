@@ -8,6 +8,10 @@ Os documentos foram separados das notas comerciais, reuniões, propostas, áudio
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): entradas, camadas e limites do sistema.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): fluxo local, testes e pull requests.
+- [`DEVELOPMENT.md`](DEVELOPMENT.md): mapa de módulos, testes e como alterar cada subsistema.
+- [`OPERATIONS.md`](OPERATIONS.md): execução local, Central de Operações, Cloudflare Access e publicação.
+- [`DATA-MODEL.md`](DATA-MODEL.md): entidades clínicas, schema privado, RLS, billing e R2.
+- [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md): diagnóstico de login, DICOM, R2, build e CI.
 - [`../SECURITY.md`](../SECURITY.md): regras de privacidade e relato de vulnerabilidades.
 - `project/`: especificações técnicas neutras do produto e da infraestrutura.
 - `reference/`: capturas e prompts de revisão visual que não são carregados em runtime.
