@@ -30,6 +30,7 @@ test('shows the autorrosqueante catalog when the screw tool is active', () => {
   assert.match(app, /renderScrewInsertCards/);
   assert.match(app, /screwCatalogThumb/);
   assert.match(app, /entry\.length-6/);
+  assert.match(app, /closeScrewInsertDock/);
   assert.match(app, /syncScrewInsertDock\(\)/);
 });
 
