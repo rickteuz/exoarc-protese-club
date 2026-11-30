@@ -1,0 +1,13 @@
+{
+  "name": "exo-arc-r2-case-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-rc.1",
+    "vite": "^8.3.8"
+  }
+}

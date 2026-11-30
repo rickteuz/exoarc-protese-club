@@ -1,0 +1,19 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "build:portal": "node scripts/build-portal.mjs",
+    "serve:local": "node scripts/serve-local.mjs",
+    "build:operations": "node scripts/build-operations.mjs",
+    "serve:operations": "node scripts/serve-operations.mjs",
+    "check:operations-db": "node scripts/check-operations-db.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.119.0"
+  },
+  "devDependencies": {
+    "cf": "^1.0.0-rc.1",
+    "esbuild": "0.28.2"
+  }
+}

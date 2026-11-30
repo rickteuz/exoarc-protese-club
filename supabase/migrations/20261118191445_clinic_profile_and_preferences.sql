@@ -1,0 +1,15 @@
+ALTER TABLE public.exo_clinics
+  ADD COLUMN IF NOT EXISTS phone text CHECK (phone IS NULL OR length(phone) <= 40),
+  ADD COLUMN IF NOT EXISTS contact_email text CHECK (contact_email IS NULL OR length(contact_email) <= 254),
+  ADD COLUMN IF NOT EXISTS cnpj text CHECK (cnpj IS NULL OR length(cnpj) <= 24),
+  ADD COLUMN IF NOT EXISTS cro_registration text CHECK (cro_registration IS NULL OR length(cro_registration) <= 48),
+  ADD COLUMN IF NOT EXISTS postal_code text CHECK (postal_code IS NULL OR length(postal_code) <= 16),
+  ADD COLUMN IF NOT EXISTS address_line text CHECK (address_line IS NULL OR length(address_line) <= 180),
+  ADD COLUMN IF NOT EXISTS address_number text CHECK (address_number IS NULL OR length(address_number) <= 24),
+  ADD COLUMN IF NOT EXISTS address_complement text CHECK (address_complement IS NULL OR length(address_complement) <= 120),
+  ADD COLUMN IF NOT EXISTS neighborhood text CHECK (neighborhood IS NULL OR length(neighborhood) <= 120),
+  ADD COLUMN IF NOT EXISTS city text CHECK (city IS NULL OR length(city) <= 120),
+  ADD COLUMN IF NOT EXISTS state text CHECK (state IS NULL OR length(state) <= 2),
+  ADD COLUMN IF NOT EXISTS week_starts_on smallint NOT NULL DEFAULT 1 CHECK (week_starts_on IN (0, 1)),
+  ADD COLUMN IF NOT EXISTS default_appointment_minutes smallint NOT NULL DEFAULT 45 CHECK (default_appointment_minutes IN (15, 30, 45, 60, 90, 120)),
+  ADD COLUMN IF NOT EXISTS default_appointment_type text NOT NULL DEFAULT 'consultation' CHECK (default_appointment_type IN ('consultation', 'surgery', 'prosthesis', 'follow_up', 'evaluation', 'other'));

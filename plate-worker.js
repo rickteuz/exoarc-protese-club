@@ -1,0 +1,71 @@
+import {signedSurfaceClearance,alignSurfaceNormalsToPins} from './surface-clearance.mjs?v=5';
+import {computeVertexDistanceMap,MAX_GINGIVA_PENETRATION_MM} from './distance-map.mjs?v=7';
+import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+const revision=new URL(import.meta.url).searchParams.get('rev')||'initial';
+const geometryReady=import(`./plate-geometry.mjs?v=29&rev=${encodeURIComponent(revision)}`);
+let cachedSurface=null,cachedSurfaceRevision=-1;
+let activeRequestId=null;
+function computeWeldedRenderNormals(vertices,indices,fallback){
+  const count=Math.floor(vertices.length/3),keys=new Array(count),normalSums=new Map(),scale=10000;
+  const vertexKey=index=>{
+    let key=keys[index];
+    if(key)return key;
+    const i=index*3;
+    key=`${Math.round(vertices[i]*scale)},${Math.round(vertices[i+1]*scale)},${Math.round(vertices[i+2]*scale)}`;
+    keys[index]=key;return key;
+  };
+  for(let i=0;i<indices.length;i+=3){
+    const ia=indices[i],ib=indices[i+1],ic=indices[i+2],a=ia*3,b=ib*3,c=ic*3;
+    const abx=vertices[b]-vertices[a],aby=vertices[b+1]-vertices[a+1],abz=vertices[b+2]-vertices[a+2];
+    const acx=vertices[c]-vertices[a],acy=vertices[c+1]-vertices[a+1],acz=vertices[c+2]-vertices[a+2];
+    const nx=aby*acz-abz*acy,ny=abz*acx-abx*acz,nz=abx*acy-aby*acx;
+    if(!Number.isFinite(nx+ny+nz)||nx*nx+ny*ny+nz*nz<1e-20)continue;
+    for(const index of [ia,ib,ic]){const key=vertexKey(index),sum=normalSums.get(key)||[0,0,0];sum[0]+=nx;sum[1]+=ny;sum[2]+=nz;normalSums.set(key,sum);}
+  }
+  const normals=new Float32Array(vertices.length);
+  for(let i=0;i<count;i++){
+    const sum=normalSums.get(vertexKey(i))||[fallback[i*3],fallback[i*3+1],fallback[i*3+2]],length=Math.hypot(...sum)||1,offset=i*3;
+    normals[offset]=sum[0]/length;normals[offset+1]=sum[1]/length;normals[offset+2]=sum[2]/length;
+  }
+  return normals;
+}
+self.addEventListener('error',event=>{
+  event.preventDefault();
+  try{postMessage({id:activeRequestId,error:`Falha interna no worker: ${event.message||'erro sem detalhe'} (${event.filename||'worker'}:${event.lineno||0})`});}catch{}
+});
+self.addEventListener('unhandledrejection',event=>{
+  event.preventDefault();
+  const reason=event.reason?.message||String(event.reason||'rejeição sem detalhe');
+  try{postMessage({id:activeRequestId,error:`Falha interna no worker: ${reason}`});}catch{}
+});
+onmessage=async({data})=>{
+  activeRequestId=data.id;
+  try{
+    if(data.input.surface){cachedSurface=data.input.surface;cachedSurfaceRevision=data.input.surfaceRevision;}
+    else if(data.input.surfaceRevision!==cachedSurfaceRevision){if(data.input.hasSurface)throw Error('A superfície de referência mudou. Atualize a prévia novamente.');cachedSurface=null;cachedSurfaceRevision=data.input.surfaceRevision;}
+    data.input.surface=cachedSurface;
+    const {generatePlate}=await geometryReady;
+    const result=await generatePlate(data.input);
+    const renderGeometry=new THREE.BufferGeometry();
+    renderGeometry.setAttribute('position',new THREE.BufferAttribute(result.vertices,3));
+    renderGeometry.setIndex(new THREE.BufferAttribute(result.indices,1));
+    renderGeometry.computeVertexNormals();
+    const analysisNormals=renderGeometry.getAttribute('normal').array;
+    result.renderNormals=computeWeldedRenderNormals(result.vertices,result.indices,analysisNormals);
+    if(data.input.surface?.positions?.length){
+      const alignedSurface=alignSurfaceNormalsToPins(data.input.surface,data.input.points);
+      const placement=data.input.placementMm??[0,0,0];
+      result.surfaceClearanceMm=signedSurfaceClearance(result.vertices,alignedSurface,400,placement);
+      result.surfaceClearanceWarning=result.surfaceClearanceMm < -MAX_GINGIVA_PENETRATION_MM;
+      const distanceMap=computeVertexDistanceMap(result.vertices,alignedSurface,placement,analysisNormals);
+      result.distanceMap={minDistanceMm:distanceMap.minDistanceMm,worstPoint:distanceMap.worstPoint,counts:distanceMap.counts,colors:distanceMap.colors,contactMask:distanceMap.contactMask,placement:[...placement]};
+    }
+    result.appliedOffset=data.input.offset;
+    const transfer=[result.vertices.buffer,result.indices.buffer];
+    if(result.renderNormals)transfer.push(result.renderNormals.buffer);
+    if(result.distanceMap?.colors)transfer.push(result.distanceMap.colors.buffer);
+    if(result.distanceMap?.contactMask)transfer.push(result.distanceMap.contactMask.buffer);
+    postMessage({id:data.id,result},transfer);
+  }catch(error){postMessage({id:data.id,error:error.message||'Falha ao gerar malha.',attempts:[data.input.offset]});}
+  finally{activeRequestId=null;}
+};

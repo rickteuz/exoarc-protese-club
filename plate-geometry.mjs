@@ -1,0 +1,846 @@
+import Module from './geometry-deps/node_modules/manifold-3d/manifold.js';
+import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import {auditMesh} from './mesh-audit.mjs?v=3';
+import {repairQuantizedDegenerateFaces} from './mesh-cleanup.mjs';
+import {createSurfaceProjector} from './surface-projector.mjs?v=3';
+const routingRevision=new URL(import.meta.url).searchParams.get('rev')||'initial';
+const {createPinRoute}=await import(`./curve-routing.mjs?rev=${encodeURIComponent(routingRevision)}&v=2`);
+function shiftTriples(arr,delta){if(!arr?.length)return arr;const out=new Float32Array(arr.length);for(let i=0;i<arr.length;i+=3){out[i]=arr[i]+delta[0];out[i+1]=arr[i+1]+delta[1];out[i+2]=arr[i+2]+delta[2];}return out;}
+let engine;
+export async function generatePlate(input) {
+  const candidate=await buildPlate(input,[],{});
+  return candidate.result;
+}
+
+async function buildPlate({points,width,thickness,hole,offset,supportHeight,washerOuter=null,washerHeight=0,surface=null,tolerance=.02,localReliefMm=0,localReliefSpan=null,spanBendsMm=null,spanVerticalMm=null,spanCenters=null,spanRanges=null,debugGeometry=false,debugLegacyRoute=false,debugHandleRatio=.15},_fitCorrection,scan) {
+  if(!Array.isArray(points)||points.length<2||points.length>24)throw Error('Escolha entre 2 e 24 pontos na mesma arcada.');
+  const valid=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
+  if(spanBendsMm!==null&&(!Array.isArray(spanBendsMm)||spanBendsMm.length!==points.length-1||spanBendsMm.some(n=>!valid(n,-3,3))))throw Error('Confira o ajuste de curva entre os parafusos.');
+  if(spanVerticalMm!==null&&(!Array.isArray(spanVerticalMm)||spanVerticalMm.length!==points.length-1||spanVerticalMm.some(n=>!valid(n,-3,3))))throw Error('Confira o ajuste vertical entre os parafusos.');
+  if(spanCenters!==null&&(!Array.isArray(spanCenters)||spanCenters.length!==points.length-1||spanCenters.some(n=>!valid(n,.05,.95))))throw Error('Confira o ponto selecionado na estrutura.');
+  if(spanRanges!==null&&(!Array.isArray(spanRanges)||spanRanges.length!==points.length-1||spanRanges.some(r=>r!==null&&(!Array.isArray(r)||r.length!==2||!valid(r[0],0,1)||!valid(r[1],0,1)||r[1]-r[0]<.03))))throw Error('Confira os dois pontos selecionados na estrutura.');
+  const washerEnabled=Number.isFinite(washerOuter)&&Number.isFinite(washerHeight)&&washerHeight>0;
+  if(!valid(width,2,12)||!valid(thickness,.5,6)||!valid(hole,1,8)||!valid(offset,0,8)||!valid(supportHeight,0,12)||(washerEnabled&&(!valid(washerOuter,hole+.4,16)||!valid(washerHeight,.2,4)))||hole>=width)throw Error('Confira as dimensões: o furo, a arruela e a largura precisam ser compatíveis.');
+  if(!valid(localReliefMm,0,2.5))throw Error('O alívio estrutural local deve estar entre 0 e 2,5 mm.');
+  if(localReliefSpan!==null&&(!Number.isInteger(localReliefSpan)||localReliefSpan<0||localReliefSpan>=points.length-1))throw Error('O trecho do alívio local não é válido.');
+  if(!valid(tolerance,.005,.1))throw Error('O desvio de aproximação deve estar entre 0,005 e 0,1 mm.');
+  for(const p of points){if(p.position?.length!==3||p.normal?.length!==3||![...p.position,...p.normal].every(Number.isFinite)||p.position.some(v=>Math.abs(v)>10000)||!valid(Math.hypot(...p.normal),.999,1.001)||!['fixation','support'].includes(p.role))throw Error('Coordenadas, unidade, função ou orientação inválidas.');const connector=p.prostheticConnector;if(connector&&(!valid(connector.height,.5,12)||!valid(connector.baseDiameter,hole+.4,16)||!valid(connector.topDiameter,hole+.4,16)))throw Error('Confira altura e diâmetros do Fixador do mini pilar. Os diâmetros precisam superar o furo.');}
+  engine??=Module().then(m=>{m.setup();return m;});
+  const {Manifold,Mesh}=await engine, owned=[];
+  const keep=o=>(owned.push(o),o);
+  try{
+    const origin=[0,1,2].map(k=>points.reduce((sum,p)=>sum+p.position[k],0)/points.length);
+    const shift=Math.max(...origin.map(Math.abs))>10?origin:[0,0,0];
+    const shifted=shift.some(Boolean);
+    if(shifted)points=points.map(p=>({...p,position:[p.position[0]-shift[0],p.position[1]-shift[1],p.position[2]-shift[2]]}));
+    const normals=points.map(p=>new THREE.Vector3(...p.normal).normalize());
+    const negShift=[-shift[0],-shift[1],-shift[2]];
+    const surfacePositions=shifted?shiftTriples(surface?.positions,negShift):surface?.positions, surfaceNormals=surface?.normals, surfaceCount=Math.min(Math.floor((surfacePositions?.length||0)/3),Math.floor((surfaceNormals?.length||0)/3)),effectiveOffset=offset;
+    if(!('project' in scan))scan.project=createSurfaceProjector(shifted?shiftTriples(surface?.triangles,negShift):surface?.triangles);
+    const projectTriangle=scan.project;
+    function nearestSurface(point,fallback){
+      if(projectTriangle)return projectTriangle(point,fallback);
+      if(!surfaceCount)return {point:point.clone(),normal:fallback.clone()};
+      // Project onto a local weighted tangent plane. Snapping to a single
+      // sampled vertex caused lateral jumps and alternating disk orientations.
+      const neighbors=[];
+      for(let i=0;i<surfaceCount;i++){
+        const candidate=new THREE.Vector3(surfacePositions[i*3],surfacePositions[i*3+1],surfacePositions[i*3+2]);
+        const distance=candidate.distanceToSquared(point);
+        if(neighbors.length<16||distance<neighbors[neighbors.length-1].distance){
+          neighbors.push({candidate,distance,index:i});neighbors.sort((a,b)=>a.distance-b.distance);
+          if(neighbors.length>16)neighbors.pop();
+        }
+      }
+      const centroid=new THREE.Vector3(),normal=new THREE.Vector3();
+      const bandwidth=1;let total=0;
+      for(const item of neighbors){
+        const weight=Math.exp(-(item.distance-neighbors[0].distance)/bandwidth),i=item.index;
+        const n=new THREE.Vector3(surfaceNormals[i*3],surfaceNormals[i*3+1],surfaceNormals[i*3+2]).normalize();
+        if(n.dot(fallback)<0)n.negate();
+        centroid.addScaledVector(item.candidate,weight);normal.addScaledVector(n,weight);total+=weight;
+      }
+      centroid.divideScalar(total);normal.normalize();
+      if(normal.lengthSq()<.5)normal.copy(fallback);
+      return {point:point.clone().addScaledVector(normal,centroid.clone().sub(point).dot(normal)),normal};
+    }
+    const anchorSurface=points.map((p,i)=>{
+      const point=new THREE.Vector3(...p.position);
+      const directional=projectTriangle?.alongNormal(point,normals[i],12);
+      if(directional)return directional;
+      const nearest=nearestSurface(point,normals[i]);
+      // Match the existing 12 mm projection search limit: a distant nearest
+      // triangle must not silently pull a pin onto another area of the scan.
+      if(projectTriangle&&nearest.distance>12)throw Error(`Pino ${i+1} fora da área de cobertura do STL. Reposicione o pino no modelo.`);
+      return nearest;
+    });
+    const anchorNormals=normals;
+    const surfaceSeatMarginMm=projectTriangle&&surfaceCount ? .005 : 0;
+    const anchorOffsets=anchorSurface.map((anchor,i)=>{
+      if(!projectTriangle||!surfaceCount)return effectiveOffset;
+      const dot=Math.max(.75,Math.abs(anchor.normal.dot(anchorNormals[i])));
+      // Rounded seats extend laterally beyond their nominal anchor. Preserve a
+      // small, explicit margin along the insertion axis so tilted seat edges
+      // do not dip below the requested scan clearance after tessellation.
+      return (effectiveOffset+surfaceSeatMarginMm)/dot;
+    });
+    const positions=anchorSurface.map((anchor,i)=>anchor.point.clone().addScaledVector(anchorNormals[i],anchorOffsets[i]+thickness/2));
+    for(let i=1;i<positions.length;i++)if(positions[i].distanceTo(positions[i-1])<.25)throw Error('Pontos consecutivos próximos demais. Reposicione ou remova um deles.');
+    const routePoints=surfaceCount?anchorSurface.map(a=>a.point):positions;
+    const baseCurve=surfaceCount&&!debugLegacyRoute?createPinRoute(routePoints,debugHandleRatio):new THREE.CatmullRomCurve3(routePoints,false,'centripetal');
+    const bends=routePoints.slice(1).map((point,i)=>{
+      const chord=point.clone().sub(routePoints[i]),normal=anchorNormals[i].clone().add(anchorNormals[i+1]).normalize();
+      const amount=THREE.MathUtils.clamp(spanBendsMm?.[i]??0,-chord.length()*.35,chord.length()*.35);
+      return new THREE.Vector3().crossVectors(normal,chord).normalize().multiplyScalar(-amount);
+    });
+    function influence(u,i){const range=spanRanges?.[i];if(range){if(u<=range[0]||u>=range[1])return 0;const center=(range[0]+range[1])/2;const x=u<=center?(u-range[0])/(center-range[0]):(range[1]-u)/(range[1]-center);return THREE.MathUtils.smootherstep(x,0,1);}const center=spanCenters?.[i]??.5;const x=u<=center?u/center:(1-u)/(1-center);return THREE.MathUtils.smootherstep(x,0,1);}
+    function baseRoutePoint(t){
+      const s=t*bends.length,i=Math.min(bends.length-1,Math.floor(s)),u=s-i;
+      // Zero displacement and zero derivative at both fixing points.
+      return baseCurve.getPoint(t).addScaledVector(bends[i],influence(u,i));
+    }
+    const spanOffsets=bends.map((_,i)=>{
+      const archAngle=anchorNormals[i].angleTo(anchorNormals[i+1]);
+      const archWeight=THREE.MathUtils.smoothstep(archAngle,.15,.65);
+      if(!surfaceCount||archWeight<=0)return null;
+      const steps=20;
+      const spanLen=routePoints[i].distanceTo(routePoints[i+1]);
+      const reach=Math.max(14,width*3,spanLen*.6);
+      const maxPull=Math.max(8,spanLen*.55);
+      const deltas=[];
+      for(let s=0;s<=steps;s++){
+        if(s===0||s===steps){deltas.push(new THREE.Vector3());continue;}
+        const u=s/steps,t=(i+u)/bends.length;
+        const p0=baseRoutePoint(t);
+        const n0=anchorNormals[i].clone().lerp(anchorNormals[i+1],u).normalize();
+        let sp=projectTriangle?projectTriangle.alongNormal(p0,n0,reach):nearestSurface(p0,n0);
+        if(!sp&&projectTriangle)sp=projectTriangle(p0,n0);
+        const d=sp&&sp.point.distanceTo(p0)<=maxPull?sp.point.clone().sub(p0):new THREE.Vector3();
+        deltas.push(d);
+      }
+      let smoothed=deltas.map(v=>v.clone());
+      for(let pass=0;pass<3;pass++){
+        smoothed=smoothed.map((v,idx)=>{
+          if(idx===0||idx===steps)return new THREE.Vector3();
+          return smoothed[idx-1].clone().multiplyScalar(.25)
+            .addScaledVector(v,.5)
+            .addScaledVector(smoothed[idx+1],.25);
+        });
+      }
+      const taperDist=Math.min(3.2,spanLen*.35);
+      for(let s=1;s<steps;s++){
+        const edgeDist=Math.min(s/steps,1-s/steps)*spanLen;
+        smoothed[s].multiplyScalar(THREE.MathUtils.smootherstep(edgeDist,0,taperDist)*archWeight);
+      }
+      const offsetCurve=new THREE.CatmullRomCurve3(smoothed,false,'centripetal');
+      const boundaryRamp=Math.min(.24,taperDist/Math.max(spanLen,.25));
+      return {getPoint(u){const edge=Math.min(u,1-u),blend=THREE.MathUtils.smootherstep(edge,0,boundaryRamp);return offsetCurve.getPoint(u).multiplyScalar(blend);}};
+    });
+    function routePoint(t){
+      const base=baseRoutePoint(t);
+      if(!surfaceCount)return base;
+      const s=t*bends.length,i=Math.min(bends.length-1,Math.floor(s)),u=s-i;
+      const offsetVec=spanOffsets[i]?.getPoint(u);
+      return offsetVec?base.add(offsetVec):base;
+    }
+    for(let i=1;i<normals.length;i++)if(normals[i].dot(normals[i-1])<-.5)throw Error(`Inclinações opostas entre os pinos ${i} e ${i+1}. Ajuste a orientação dos pinos consecutivos.`);
+    const radiusMax=Math.max(width*.65,hole/2,washerEnabled?washerOuter/2:0);
+    // The washer has a small conical countersink at the upper bore mouth.  It
+    // gives the screw head a predictable seating land while preserving a
+    // cylindrical through-hole below it.  The dimensions are derived from the
+    // selected washer/hole pair and are intentionally conservative: they are
+    // an aid to planning, not a manufacturer-specific fit guarantee.
+    const washerChamfer=washerEnabled?(()=>{
+      const radial=Math.max(0,Math.min(.65,washerHeight*.75,(washerOuter-hole)/2-.18));
+      return radial>.05?{radial,depth:Math.min(.32,Math.max(.12,washerHeight*.45))}:null;
+    })():null;
+    const circularSegments=Math.max(48,Math.ceil(Math.PI/Math.acos(1-tolerance/radiusMax)));
+    const anchorRadius=surfaceCount?width/2+.15:width*.65;
+    function roundedProfile(radius,height,rim=Math.min(.24,height*.24,(radius-hole/2)*.48)) {
+      const profile=[[0,-height/2]];
+      for(const side of [-1,1]){
+        for(let j=0;j<=6;j++){
+          const angle=(side===-1?-6+j:j)*Math.PI/12;
+          profile.push([radius-rim+rim*Math.cos(angle),side*(height/2-rim)+rim*Math.sin(angle)]);
+        }
+      }
+      profile.push([0,height/2]);
+      return profile;
+    }
+    // All fixation seats use one concentric footprint.  Previously the bar
+    // radius (≈42% of its width) was blended into each washer independently;
+    // that made every pin produce a different asymmetric shoulder.  The
+    // washer radius is now the canonical connector radius, while support
+    // posts without a washer keep the ordinary bar footprint.
+    const seatBaseRadius=washerEnabled
+      ? Math.max(hole/2+.5,washerOuter/2)
+      : (surfaceCount?Math.min(anchorRadius,Math.max(hole/2+.5,width*.42)):anchorRadius);
+    function seatProfile(support,baseRadius=seatBaseRadius,cupFootRadius=0) {
+      const height=thickness+support;
+      if(!washerEnabled){
+        if(!cupFootRadius||cupFootRadius<=baseRadius)return roundedProfile(baseRadius,height);
+        const rim=Math.min(.24,height*.24,(baseRadius-hole/2)*.48),topRim=Math.min(.24,height*.18,(cupFootRadius-hole/2)*.48);
+        const profile=[[0,-height/2],[baseRadius-rim,-height/2]];
+        for(let j=0;j<=6;j++){const a=(-6+j)*Math.PI/12;profile.push([baseRadius-rim+rim*Math.cos(a),-(height/2-rim)+rim*Math.sin(a)]);}
+        const start=-(height/2-rim),end=height/2-topRim;
+        for(let j=1;j<=16;j++){const t=j/16;profile.push([THREE.MathUtils.lerp(baseRadius,cupFootRadius,THREE.MathUtils.smootherstep(t,0,1)),THREE.MathUtils.lerp(start,end,t)]);}
+        for(let j=1;j<=6;j++){const a=j*Math.PI/12;profile.push([cupFootRadius-topRim+topRim*Math.cos(a),end+topRim*Math.sin(a)]);}
+        profile.push([0,height/2]);return profile;
+      }
+      const radius=Math.max(washerOuter/2,cupFootRadius), rise=washerHeight-Math.min(.6,washerHeight*.75);
+      const rim=Math.min(.24,washerHeight*.24,(radius-hole/2)*.48);
+      const base=roundedProfile(baseRadius,height).slice(0,8);
+      if(surfaceCount&&support===0){
+        const innerR=Math.min(baseRadius-rim,hole/2+.10);
+        const liftRim=Math.min(height*.28,.35);
+        base.length=0;
+        base.push([0,-height/2]);
+        base.push([innerR,-height/2]);
+        for(let j=1;j<=5;j++){
+          const t=j/5;
+          base.push([THREE.MathUtils.lerp(innerR,baseRadius,t),-height/2+liftRim*t]);
+        }
+        base.push([baseRadius,0]);
+      }
+      const top=height/2+rise;
+      const blend=Math.min(height*.45,Math.max(.32,Math.abs(radius-baseRadius)));
+      const start=height/2-blend;
+      const end=top-rim;
+      for(let j=0;j<=12;j++){
+        const t=j/12;
+        const weight=THREE.MathUtils.smootherstep(t,0,1);
+        base.push([THREE.MathUtils.lerp(baseRadius,radius,weight),THREE.MathUtils.lerp(start,end,t)]);
+      }
+      for(let j=1;j<=6;j++){
+        const angle=j*Math.PI/12;
+        base.push([radius-rim+rim*Math.cos(angle),end+rim*Math.sin(angle)]);
+      }
+      base.push([0,top]);
+      return base;
+    }
+    function sectionAxes(normal) {
+      const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+      return [new THREE.Vector3(1,0,0).applyQuaternion(q),new THREE.Vector3(0,1,0).applyQuaternion(q)];
+    }
+    // Every pin seat stays flush against the gum at effectiveOffset; local contours
+    // are sculpted on the underside rather than lifting the pin off the ridge.
+    const seatLifts=positions.map(()=>0);
+    function correctionAt(){return 0;}
+    const normalCurve=new THREE.CatmullRomCurve3(anchorNormals,false,'centripetal');
+    function normalAt(t){return normalCurve.getPoint(THREE.MathUtils.clamp(t,0,1)).normalize();}
+    const samples=[0];let sampledDeviation=0;
+    function subdivide(a,b,depth=0){const pa=routePoint(a),pb=routePoint(b),line=new THREE.Line3(pa,pb);let error=0;for(const f of [.25,.5,.75]){const p=routePoint(a+(b-a)*f);error=Math.max(error,p.distanceTo(line.closestPointToPoint(p,true,new THREE.Vector3())));}
+      if(error>tolerance||pa.distanceTo(pb)>(projectTriangle?.5:2)||normalAt(a).angleTo(normalAt(b))>THREE.MathUtils.degToRad(4)){
+        if(depth>=16||samples.length>1600)throw Error('Curva muito complexa para esta resolução. Simplifique o percurso.');
+        const m=(a+b)/2;subdivide(a,m,depth+1);subdivide(m,b,depth+1);
+      }else{sampledDeviation=Math.max(sampledDeviation,error);samples.push(b);}
+    }
+    for(let i=0;i<points.length-1;i++){
+      const range=spanRanges?.[i];
+      const stops=range?[0,range[0],(range[0]+range[1])/2,range[1],1]:[0,1];
+      for(let j=1;j<stops.length;j++)if(stops[j]>stops[j-1])subdivide((i+stops[j-1])/(points.length-1),(i+stops[j])/(points.length-1));
+    }
+    function revolvedProfile(pos,normal,profile) {
+      const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+      const matrix=new THREE.Matrix4().compose(pos,q,new THREE.Vector3(1,1,1));
+      return keep(keep(Manifold.revolve([profile],circularSegments)).transform(matrix.elements));
+    }
+    function roundedCupProfile(baseDiameter,topDiameter,height) {
+      const rb=baseDiameter/2,rt=topDiameter/2,wall=Math.min(.8,rt*.32,rb*.32),floor=Math.min(.8,height*.28);
+      const rim=Math.min(.28,height*.12,(rt-wall)*.32),bottomRound=Math.min(.3,height*.12,rb*.25),innerBottom=Math.max(.12,rb-wall),innerRound=Math.min(.24,(height-floor)*.16,innerBottom*.35);
+      const innerTop=rt-wall,profile=[[0,0],[rb-bottomRound,0]];
+      const arc=(cr,cz,r,start,end,steps=6)=>{for(let j=1;j<=steps;j++){const a=start+(end-start)*j/steps;profile.push([cr+r*Math.cos(a),cz+r*Math.sin(a)]);}};
+      arc(rb-bottomRound,bottomRound,bottomRound,-Math.PI/2,0);
+      profile.push([rt,height-rim]);arc(rt-rim,height-rim,rim,0,Math.PI/2);
+      profile.push([innerTop+rim,height]);arc(innerTop+rim,height-rim,rim,Math.PI/2,Math.PI);
+      profile.push([innerBottom,floor+innerRound]);
+      arc(innerBottom-innerRound,floor+innerRound,innerRound,0,-Math.PI/2);
+      profile.push([0,floor]);
+      return profile;
+    }
+    function roundedBore(pos,normal,bottom,top,lip,blind=false,chamfer=null) {
+      const radius=hole/2, mouth=radius+lip;
+      const profile=[[0,bottom-4],[mouth,bottom-4]];
+      for(let j=0;j<=8;j++){
+        const angle=j*Math.PI/16;
+        profile.push([mouth-lip*Math.sin(angle),bottom+lip*(1-Math.cos(angle))]);
+      }
+      const hasChamfer=Boolean(chamfer?.radial>0&&chamfer?.depth>0&&!blind);
+      if(hasChamfer){
+        const start=Math.max(bottom+lip,top-chamfer.depth);
+        profile.push([radius,start],[radius+chamfer.radial,top],[radius+chamfer.radial,top+4],[0,top+4]);
+      }else{
+        for(let j=8;j>=0;j--){
+          const angle=j*Math.PI/16;
+          profile.push([mouth-lip*Math.sin(angle),top-lip*(1-Math.cos(angle))]);
+        }
+        if(blind)profile.push([0,top]);
+        else profile.push([mouth,top+4],[0,top+4]);
+      }
+      return revolvedProfile(pos,normal,profile);
+    }
+    function roundedSection(pos,normal,radius,height) {
+      const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+      const matrix=new THREE.Matrix4().compose(pos,q,new THREE.Vector3(radius,radius,height/2));
+      return keep(keep(Manifold.sphere(1,circularSegments)).transform(matrix.elements));
+    }
+    const disks=[];
+    const reliefSegments=Math.min(20,Math.max(14,Math.floor(circularSegments/3)));
+    function roundedRelief(pos,normal,radius,height) {
+      const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+      const matrix=new THREE.Matrix4().compose(pos,q,new THREE.Vector3(1,1,1));
+      const rim=Math.min(.20,height*.20,radius*.25);
+      return keep(keep(Manifold.revolve([roundedProfile(radius,height,rim)],reliefSegments)).transform(matrix.elements));
+    }
+    const rawFrames=samples.map(t=>{
+      const normal=normalAt(t);
+      if(normal.length()<.9)throw Error('Orientações opostas entre pontos. Ajuste a inclinação.');
+      const rawPoint=routePoint(t);
+      const tangent=routePoint(Math.min(1,t+.0001)).sub(routePoint(Math.max(0,t-.0001))).normalize();
+      if(!surfaceCount)return {t,rawPoint,tangent,normal,elev:0,arcMm:0};
+      const reach=Math.max(12,width*2);
+      const sp=projectTriangle?(projectTriangle.alongNormal(rawPoint,normal,reach)??projectTriangle(rawPoint,normal)):nearestSurface(rawPoint,normal);
+      return {t,rawPoint,tangent,normal,spPoint:sp?.point,elev:sp?sp.point.clone().sub(rawPoint).dot(normal):0,arcMm:0};
+    });
+    for(let i=1;i<rawFrames.length;i++)rawFrames[i].arcMm=rawFrames[i-1].arcMm+rawFrames[i].rawPoint.distanceTo(rawFrames[i-1].rawPoint);
+    const seatStations=rawFrames.filter(f=>Math.abs(f.t*(points.length-1)-Math.round(f.t*(points.length-1)))<1e-8);
+    const frames=rawFrames.map(f=>{
+      if(!surfaceCount){
+        const segment=f.t*(points.length-1),i=Math.min(points.length-2,Math.floor(segment));
+        const from=seatStations[i].arcMm,to=seatStations[i+1].arcMm;
+        const distFromPin=Math.min(Math.abs(f.arcMm-from),Math.abs(to-f.arcMm));
+        const washerR=washerEnabled?washerOuter/2:seatBaseRadius;
+        const startBlend=Math.min(washerR*.90,(to-from)*.28);
+        const endBlend=Math.max(startBlend+.4,Math.min((to-from)*.46,washerR+2.0));
+        const verticalBlend=THREE.MathUtils.smootherstep(distFromPin,washerR*2,endBlend+3);
+        return {...f,smoothElev:0,pinBlend:1,verticalBlend};
+      }
+      let sum=0,weightSum=0;
+      if(!projectTriangle){
+        let mean=0,total=0;
+        for(const sample of rawFrames){
+          const distance=Math.abs(sample.arcMm-f.arcMm);
+          if(distance>18)continue;
+          const w=Math.exp(-distance*distance/84.5);
+          mean+=sample.spPoint.clone().sub(f.rawPoint).dot(f.normal)*w;total+=w;
+        }
+        mean/=total||1;
+        for(const sample of rawFrames){
+          const distance=Math.abs(sample.arcMm-f.arcMm);
+          if(distance>18)continue;
+          const depth=sample.spPoint.clone().sub(f.rawPoint).dot(f.normal);
+          const w=Math.exp(-distance*distance/84.5)*(depth>mean?.15:1);
+          sum+=depth*w;weightSum+=w;
+        }
+        const segment=f.t*(points.length-1),blend=Math.min(1,Math.abs(segment-Math.round(segment))*3.5);
+        return {...f,smoothElev:THREE.MathUtils.lerp(f.elev,sum/(weightSum||1),blend)};
+      }
+      for(let j=0;j<rawFrames.length;j++){
+        const distMm=Math.abs(rawFrames[j].arcMm-f.arcMm);
+        if(distMm>=10||!rawFrames[j].spPoint)continue;
+        const w=(1-(distMm/10)**2)**2*Math.exp(-(distMm*distMm)/24);
+        const step=(rawFrames[Math.min(rawFrames.length-1,j+1)].arcMm-rawFrames[Math.max(0,j-1)].arcMm)/2;
+        sum+=rawFrames[j].elev*w*step;weightSum+=w*step;
+      }
+      const baseline=sum/(weightSum||1);
+      const segPos=f.t*(points.length-1);
+      const i=Math.min(points.length-2,Math.floor(segPos)), uSpan=segPos-i;
+      const frameOffset=THREE.MathUtils.lerp(anchorOffsets[i],anchorOffsets[i+1],uSpan);
+      const from=seatStations[i].arcMm,to=seatStations[i+1].arcMm;
+      const distFromPin=Math.min(Math.abs(f.arcMm-from),Math.abs(to-f.arcMm));
+      const washerR=washerEnabled?washerOuter/2:seatBaseRadius;
+      const startBlend=Math.min(washerR*.90,(to-from)*.28);
+      const endBlend=Math.max(startBlend+.4,Math.min((to-from)*.46,washerR+2.0));
+      const pinBlend=THREE.MathUtils.smootherstep(distFromPin,startBlend,endBlend);
+      // Keep a full washer-sized safety zone untouched.  The ring has lateral
+      // extent, so fading only by the centreline distance still lets a nearby
+      // frame deform the outer rim of the washer.
+      const verticalBlend=THREE.MathUtils.smootherstep(distFromPin,washerR*2,endBlend+3);
+      return {...f,offset:frameOffset,pinBlend,verticalBlend,smoothElev:baseline*pinBlend};
+    });
+    for(const frame of frames){
+      const s=frame.t*(points.length-1),i=Math.min(points.length-2,Math.floor(s)),u=s-i;
+      // Vertical edits belong only to the selected interior of a span.  Fade
+      // them through the same washer blend used by the anatomical baseline so
+      // each fixing seat remains unchanged and no step is introduced beside
+      // an arruela when the user bends a segment.
+      const lift=(spanVerticalMm?.[i]??0)*influence(u,i)*(frame.verticalBlend??frame.pinBlend??1);
+      if(surfaceCount)frame.verticalLift=lift;
+      else frame.rawPoint.addScaledVector(frame.normal,lift);
+    }
+    const minTopWall=Math.max(.55,thickness*.42);
+    const clearSeatRadius=hole*.5+.08;
+    const clearSeatSq=clearSeatRadius*clearSeatRadius;
+    const nearBore=(pt)=>{
+      for(let i=0;i<anchorSurface.length;i++){
+        const d=pt.clone().sub(anchorSurface[i].point);
+        const axial=d.dot(anchorNormals[i]);
+        if(d.lengthSq()-axial*axial<clearSeatSq)return true;
+      }
+      return false;
+    };
+    const washerZoneR=(washerEnabled?washerOuter/2:seatBaseRadius)+.15;
+    const washerZoneSq=washerZoneR*washerZoneR;
+    const nearWasher=(pt)=>{
+      for(let i=0;i<anchorSurface.length;i++){
+        if(points[i].role!=='fixation')continue;
+        const d=pt.clone().sub(anchorSurface[i].point);
+        const axial=d.dot(anchorNormals[i]);
+        if(d.lengthSq()-axial*axial<washerZoneSq)return true;
+      }
+      return false;
+    };
+    const frameSideAxis=frame=>{
+      const L=new THREE.Vector3().crossVectors(frame.normal,frame.tangent);
+      if(L.lengthSq()<1e-6){
+        const ref=Math.abs(frame.normal.x)<.9?new THREE.Vector3(1,0,0):new THREE.Vector3(0,1,0);
+        L.crossVectors(frame.normal,ref);
+      }
+      return L.normalize();
+    };
+    const rawTopRaise=frames.map(()=>0);
+    function localReliefAt(t){
+      if(!localReliefMm)return 0;
+      if(localReliefSpan===null)return localReliefMm;
+      const segment=t*(points.length-1);
+      const distance=Math.abs(segment-(localReliefSpan+.5));
+      return localReliefMm*(1-THREE.MathUtils.smootherstep(distance,0,.85));
+    }
+    if(surfaceCount){
+      const reach=Math.max(10,width*2);
+      frames.forEach((frame,idx)=>{
+        const fOff=frame.offset??effectiveOffset;
+        const barBottomElev=frame.smoothElev+fOff;
+        const defaultCap=barBottomElev+thickness-minTopWall;
+        if(nearBore(frame.rawPoint)||nearWasher(frame.rawPoint))return;
+        const query=frame.rawPoint.clone().addScaledVector(frame.normal,barBottomElev);
+        const hit=projectTriangle?(projectTriangle.alongNormal(query,frame.normal,reach)??projectTriangle(query,frame.normal)):nearestSurface(query,frame.normal);
+        if(!hit)return;
+        const hitElev=hit.point.clone().sub(frame.rawPoint).dot(frame.normal);
+        const needed=hitElev+fOff+(hitElev>=frame.smoothElev-.05?localReliefAt(frame.t):0);
+        if(needed>defaultCap)rawTopRaise[idx]=Math.min(.45,needed-defaultCap);
+      });
+    }
+    const smoothTopRaise=frames.map((frame,idx)=>{
+      if(!surfaceCount)return 0;
+      let sum=0,weightSum=0;
+      for(let k=-4;k<=4;k++){
+        const j=Math.max(0,Math.min(rawTopRaise.length-1,idx+k)),w=Math.exp(-(k*k)/6);
+        sum+=rawTopRaise[j]*w;weightSum+=w;
+      }
+      return Math.max(rawTopRaise[idx],sum/weightSum)*(frame.pinBlend??1);
+    });
+    const bodies=[];
+    let maxForwardCorrectionMm=0;
+    const stageAudits=debugGeometry?[]:null;
+    function recordStage(name,solid){
+      if(!stageAudits)return;
+      try{
+        const mesh=solid.getMesh(),v=new Float32Array(mesh.numVert*3);
+        for(let i=0;i<mesh.numVert;i++)v.set(mesh.vertProperties.slice(i*mesh.numProp,i*mesh.numProp+3),i*3);
+        const indices=repairQuantizedDegenerateFaces(v,new Uint32Array(mesh.triVerts));
+        const audit=auditMesh(v,indices);
+        for(const key of ['pointMm','shortPointMm'])if(audit.sharpEdges[key])audit.sharpEdges[key]=audit.sharpEdges[key].map((value,i)=>value+shift[i]);
+        stageAudits.push({name,sharpEdges:audit.sharpEdges,repairedTriangles:(mesh.triVerts.length-indices.length)/3});
+      }catch(error){stageAudits.push({name,error:String(error?.message||error)});}
+    }
+    const buildContouredRibbon=()=>{
+      const halfW=width/2;
+      const latFracs=[-.92,-.80,-.68,-.56,-.44,-.32,-.20,-.10,0,.10,.20,.32,.44,.56,.68,.80,.92];
+      const latN=latFracs.length;
+      const capAngles=[Math.PI*.42,Math.PI*.30,Math.PI*.19,Math.PI*.09];
+      // Do not close the ribbon with a planar/faceted fan.  That fan was the
+      // source of the visible “burr” beside the first/last washer: the cap
+      // edge is geometrically sharp even when the scan is smooth.  The ribbon
+      // now ends at the pin stations and receives a separate ellipsoidal cap
+      // below, so the outer transition has no knife-like rim.
+      const ringSpecs=frames.map((frame,i)=>({
+        frame,
+        rawPoint:frame.rawPoint,
+        scaleW:1,
+        scaleT:1,
+        arcShift:0,
+        isCap:false,
+        topRaise:smoothTopRaise[i]
+      }));
+      const R=ringSpecs.length;
+      const arcPos=ringSpecs.map(spec=>spec.frame.arcMm+spec.arcShift);
+      const reach=Math.max(10,width*2);
+      const minLocalRoof=Math.max(.26,thickness*.18);
+      const rawNeeds=ringSpecs.map(spec=>{
+        const L=frameSideAxis(spec.frame);
+        const fOff=spec.frame.offset??effectiveOffset;
+        const baseElev=spec.frame.smoothElev+fOff;
+        const maxBottom=baseElev+(thickness+(spec.topRaise||0))*spec.scaleT-minLocalRoof*spec.scaleT;
+        return latFracs.map(f=>{
+          const probe=spec.rawPoint.clone().addScaledVector(L,f*halfW*spec.scaleW);
+          const query=probe.clone().addScaledVector(spec.frame.normal,baseElev);
+          const hit=projectTriangle?projectTriangle.alongNormal(query,spec.frame.normal,reach):nearestSurface(query,spec.frame.normal);
+          if(!hit)return null;
+          const hitElev=hit.point.clone().sub(spec.rawPoint).dot(spec.frame.normal);
+          const relief=!nearWasher(probe)&&!nearBore(probe)&&hitElev>=spec.frame.smoothElev-.05?localReliefAt(spec.frame.t):0;
+          const needed=hitElev+fOff+relief;
+          return Math.min(needed,maxBottom);
+        });
+      });
+      // Rounded rolling-ball envelope keeps concave cavities smooth and prevents
+      // any sharp edge ("quina") along anatomical ridges.
+      const ballR=Math.min(.75,halfW*.35);
+      const env=ringSpecs.map((spec,r)=>{
+        const fOff=spec.frame.offset??effectiveOffset;
+        const floor=spec.frame.smoothElev+fOff;
+        const sw=halfW*spec.scaleW;
+        return latFracs.map((f,c)=>{
+          let val=floor;
+          const uCoord=f*sw;
+          const sCoord=arcPos[r];
+          for(let rj=r;rj>=0&&sCoord-arcPos[rj]<ballR;rj--){
+            const ds=arcPos[rj]-sCoord,swj=halfW*ringSpecs[rj].scaleW;
+            for(let cj=0;cj<latN;cj++){
+              const rawVal=rawNeeds[rj][cj];if(rawVal===null)continue;
+              const dl=latFracs[cj]*swj-uCoord,dSq=ds*ds+dl*dl;
+              if(dSq>=ballR*ballR)continue;
+              const ballTop=rawVal-(ballR-Math.sqrt(ballR*ballR-dSq));
+              if(ballTop>val)val=ballTop;
+            }
+          }
+          for(let rj=r+1;rj<R&&arcPos[rj]-sCoord<ballR;rj++){
+            const ds=arcPos[rj]-sCoord,swj=halfW*ringSpecs[rj].scaleW;
+            for(let cj=0;cj<latN;cj++){
+              const rawVal=rawNeeds[rj][cj];if(rawVal===null)continue;
+              const dl=latFracs[cj]*swj-uCoord,dSq=ds*ds+dl*dl;
+              if(dSq>=ballR*ballR)continue;
+              const ballTop=rawVal-(ballR-Math.sqrt(ballR*ballR-dSq));
+              if(ballTop>val)val=ballTop;
+            }
+          }
+          return val;
+        });
+      });
+      const botSmooth=env.map((row,r)=>row.map((val,c)=>{
+        let sum=0,wSum=0;
+        for(let dr=-1;dr<=1;dr++){
+          const rr=Math.max(0,Math.min(R-1,r+dr));
+          for(let dc=-1;dc<=1;dc++){
+            const cc=Math.max(0,Math.min(latN-1,c+dc));
+            const w=(dr===0?2:1)*(dc===0?2:1);
+            sum+=env[rr][cc]*w;wSum+=w;
+          }
+        }
+        return Math.max(val,sum/wSum);
+      }));
+      const topSmooth=ringSpecs.map((spec,r)=>{
+        const fOff=spec.frame.offset??effectiveOffset;
+        const baseTop=spec.frame.smoothElev+fOff+(thickness+(spec.topRaise||0))*spec.scaleT;
+        return botSmooth[r].map(b=>Math.max(baseTop,b+minLocalRoof*spec.scaleT));
+      });
+      const sampleRow=(row,u)=>{
+        const clamped=Math.max(latFracs[0],Math.min(latFracs[latN-1],u));
+        for(let c=1;c<latN;c++){
+          if(clamped<=latFracs[c]||c===latN-1){
+            const x0=latFracs[c-1],x1=latFracs[c],h=x1-x0,t=(clamped-x0)/h;
+            const slopeAt=i=>{
+              if(i===0)return (row[1]-row[0])/(latFracs[1]-latFracs[0]);
+              if(i===latN-1)return (row[i]-row[i-1])/(latFracs[i]-latFracs[i-1]);
+              const h0=latFracs[i]-latFracs[i-1],h1=latFracs[i+1]-latFracs[i];
+              const d0=(row[i]-row[i-1])/h0,d1=(row[i+1]-row[i])/h1;
+              if(d0*d1<=0)return 0;
+              const w0=2*h1+h0,w1=h1+2*h0;
+              return (w0+w1)/(w0/d0+w1/d1);
+            };
+            const m0=slopeAt(c-1),m1=slopeAt(c),t2=t*t,t3=t2*t;
+            return (2*t3-3*t2+1)*row[c-1]+(t3-2*t2+t)*h*m0+(-2*t3+3*t2)*row[c]+(t3-t2)*h*m1;
+          }
+        }
+        return row[0];
+      };
+      // Keep the oval section dense enough that its triangulation cannot show
+      // visible corners on the patient-facing surface.
+      const ringSegs=96;
+      const rings=ringSpecs.map((spec,r)=>{
+        const L=frameSideAxis(spec.frame), N=spec.frame.normal;
+        const w=halfW*spec.scaleW;
+        const pts=[];
+        for(let k=0;k<ringSegs;k++){
+          const theta=2*Math.PI*k/ringSegs;
+          const u=Math.cos(theta), s=Math.sin(theta);
+          const verticalLift=spec.frame.verticalLift??0;
+          const b=sampleRow(botSmooth[r],u)+verticalLift*spec.scaleT;
+          const topPeak=sampleRow(topSmooth[r],u)+verticalLift*spec.scaleT;
+          // Oval section: the lateral wall is one C1-continuous profile,
+          // instead of two line segments meeting at a crease.  The bottom
+          // and top remain tied to the anatomical envelope while the side
+          // naturally rounds into both faces.
+          const halfHeight=Math.max(.01,(topPeak-b)/2);
+          const y=b+halfHeight*(s+1);
+          const x=u*w*Math.sqrt(Math.max(0,1-s*s));
+          pts.push(spec.rawPoint.clone().addScaledVector(L,x).addScaledVector(N,y));
+        }
+        return pts;
+      });
+      // Prevent self-intersection on extreme tight inner turns by clamping forward step.
+      for(let r=1;r<R;r++){
+        const tang=ringSpecs[r].frame.tangent;
+        for(let k=0;k<ringSegs;k++){
+          const delta=rings[r][k].clone().sub(rings[r-1][k]);
+          const forward=delta.dot(tang);
+          if(forward<0.005){
+            const correction=0.005-forward;
+            maxForwardCorrectionMm=Math.max(maxForwardCorrectionMm,correction);
+            rings[r][k].addScaledVector(tang,correction);
+          }
+        }
+      }
+      const totalVerts=R*ringSegs+2;
+      const vertProperties=new Float32Array(totalVerts*3);
+      for(let r=0;r<R;r++){
+        for(let k=0;k<ringSegs;k++){
+          const vIdx=(r*ringSegs+k)*3, p=rings[r][k];
+          vertProperties[vIdx]=p.x;vertProperties[vIdx+1]=p.y;vertProperties[vIdx+2]=p.z;
+        }
+      }
+      const startCenter=new THREE.Vector3(),endCenter=new THREE.Vector3();
+      for(let k=0;k<ringSegs;k++){startCenter.add(rings[0][k]);endCenter.add(rings[R-1][k]);}
+      startCenter.divideScalar(ringSegs);endCenter.divideScalar(ringSegs);
+      const c0Idx=R*ringSegs, c1Idx=c0Idx+1;
+      vertProperties[c0Idx*3]=startCenter.x;vertProperties[c0Idx*3+1]=startCenter.y;vertProperties[c0Idx*3+2]=startCenter.z;
+      vertProperties[c1Idx*3]=endCenter.x;vertProperties[c1Idx*3+1]=endCenter.y;vertProperties[c1Idx*3+2]=endCenter.z;
+      const triList=[];
+      for(let r=0;r<R-1;r++){
+        for(let k=0;k<ringSegs;k++){
+          const kNext=(k+1)%ringSegs;
+          const a=r*ringSegs+k, b=r*ringSegs+kNext;
+          const c=(r+1)*ringSegs+kNext, d=(r+1)*ringSegs+k;
+          triList.push(a,b,c,a,c,d);
+        }
+      }
+      for(let k=0;k<ringSegs;k++){
+        const kNext=(k+1)%ringSegs;
+        triList.push(c0Idx,kNext,k);
+        triList.push(c1Idx,(R-1)*ringSegs+k,(R-1)*ringSegs+kNext);
+      }
+      const mesh=new Mesh({numProp:3,vertProperties,triVerts:new Uint32Array(triList)});
+      let solid=keep(new Manifold(mesh));
+      if(solid.status()!=='NoError'||solid.isEmpty())return null;
+
+      // Rounded end closures.  They are deliberately ellipsoidal: the
+      // tangent radius is smaller than the lateral radius, while the normal
+      // radius is half the bar thickness.  This keeps the bar's envelope and
+      // its nominal thickness without introducing a planar cutting edge.
+      const endCap=(frame,topRaise=0)=>{
+        const tangent=frame.tangent.clone().normalize();
+        const side=frameSideAxis(frame);
+        const normal=frame.normal.clone().normalize();
+        const basis=new THREE.Matrix4().makeBasis(tangent,side,normal);
+        const q=new THREE.Quaternion().setFromRotationMatrix(basis);
+        const floor=frame.smoothElev+(frame.offset??effectiveOffset);
+        const center=frame.rawPoint.clone().addScaledVector(normal,floor+(thickness+topRaise)/2);
+        const scale=new THREE.Vector3(
+          Math.max(.55,halfW*.78),
+          Math.max(.55,halfW),
+          Math.max(.28,(thickness+topRaise)/2)
+        );
+        // An oblique pin makes a full ellipsoid dip below the local tangent
+        // plane through its side axis. Lift only the cap (not the bar or the
+        // washer) by the analytically required amount so its lowest point
+        // remains on the same clearance plane as the ribbon underside.
+        const projectedExtent=Math.hypot(
+          scale.x*tangent.dot(normal.clone().set(0,1,0)),
+          scale.y*side.dot(normal.clone().set(0,1,0)),
+          scale.z*normal.dot(normal.clone().set(0,1,0))
+        );
+        const verticalNormal=Math.abs(normal.y);
+        // For near-vertical side walls the global Y direction is not the
+        // anatomical clearance direction; applying this correction there
+        // would float the cap away from the ribbon and disconnect it.
+        const planeLift=verticalNormal>.65
+          ? Math.max(0,(projectedExtent-scale.z*verticalNormal)/verticalNormal)
+          : 0;
+        center.addScaledVector(normal,planeLift);
+        const matrix=new THREE.Matrix4().compose(center,q,scale);
+        return keep(keep(Manifold.sphere(1,circularSegments)).transform(matrix.elements));
+      };
+      const capStart=endCap(frames[0],smoothTopRaise[0]);
+      const capEnd=endCap(frames[frames.length-1],smoothTopRaise[smoothTopRaise.length-1]);
+      solid=keep(Manifold.union([solid,capStart,capEnd]));
+      if(solid.status()!=='NoError'||solid.isEmpty())return null;
+      return solid;
+    };
+    let ribbonBuilt=false, ribbonFailure=null;
+    if(surfaceCount){
+      try{
+        const ribbon=buildContouredRibbon();
+        if(ribbon){recordStage('barra',ribbon);bodies.push(ribbon);ribbonBuilt=true;}
+        else ribbonFailure='A construção da superfície adaptada não produziu uma malha válida.';
+      }catch(error){ribbonFailure=String(error?.message||error);}
+    }
+    // A generic hull does not preserve the intended anatomical fit. Never
+    // silently substitute it when a reference scan is present.
+    if(surfaceCount&&!ribbonBuilt)throw Error('Não foi possível gerar a estrutura adaptada ao STL. '+(ribbonFailure||'Revise o percurso e os pinos.'));
+    if(!ribbonBuilt){
+      frames.forEach((frame,idx)=>{
+        const effectiveThickness=thickness+smoothTopRaise[idx];
+        const barBottomElev=frame.smoothElev+effectiveOffset;
+        const center=surfaceCount?frame.rawPoint.clone().addScaledVector(frame.normal,barBottomElev+effectiveThickness/2):frame.rawPoint;
+        disks.push(roundedSection(center,frame.normal,width/2,effectiveThickness));
+      });
+      for(let i=1;i<disks.length;i++)bodies.push(keep(Manifold.hull([disks[i-1],disks[i]])));
+    }
+    const cutters=[];
+    const screwSeats=[];
+    positions.forEach((pos,i)=>{
+      const h=points[i].role==='support'?supportHeight:0;
+      const normal=anchorNormals[i];
+      const connector=points[i].prostheticConnector;
+      pos=pos.clone().addScaledVector(normal,seatLifts[i]);
+      let seat=revolvedProfile(pos.clone().addScaledVector(normal,h/2),normal,seatProfile(h,seatBaseRadius,connector?connector.baseDiameter/2+.25:0));
+      recordStage(`assento ${i+1} antes do alívio`,seat);
+      if(!surfaceCount&&h===0&&washerEnabled&&disks.length){
+        const station=seatStations[i].arcMm;
+        const transitionEnd=Math.max(anchorRadius,washerOuter/2)+.5;
+        for(const direction of [-1,1]){
+          const neighbor=seatStations[i+direction];
+          if(!neighbor)continue;
+          const span=Math.abs(neighbor.arcMm-station);
+          const reach=Math.min(transitionEnd,span*.36);
+          if(reach<width/2)continue;
+          let section=-1,bestDistance=Infinity;
+          for(let j=0;j<frames.length;j++){
+            const distance=(frames[j].arcMm-station)*direction;
+            if(distance<=0||distance>span*.42)continue;
+            if(Math.abs(distance-reach)<bestDistance){
+              bestDistance=Math.abs(distance-reach);
+              section=j;
+            }
+          }
+          if(section>=0)bodies.push(keep(Manifold.hull([seat,disks[section]])));
+        }
+      }
+      const washerEmbed=washerEnabled?Math.min(.6,washerHeight*.75):0;
+      let top=thickness/2+h+(washerEnabled?washerHeight-washerEmbed:0);
+      let boreTop=top;
+      if(connector){
+        const embedDepth=.8,collarBottom=top-embedDepth,collarTop=top+connector.height,collarHeight=collarTop-collarBottom;
+        const cupFloor=Math.min(.8,collarHeight*.28);
+        boreTop=collarBottom+cupFloor*.55;
+        const centerOffset=collarBottom+collarHeight/2;
+        const profile=roundedCupProfile(connector.baseDiameter,connector.topDiameter,collarHeight).map(([r,z])=>[r,z-collarHeight/2]);
+        bodies.push(revolvedProfile(pos.clone().addScaledVector(normal,centerOffset),normal,profile));
+        top=collarTop;
+      }
+      if(!surfaceCount&&washerEnabled&&h===0){
+        const collar=washerOuter/2+.08, outer=collar+.45;
+        const cutCeiling=top+Math.max(1.2,thickness*.9);
+        cutters.push(revolvedProfile(pos,normal,[
+          [0,top+.003],
+          [collar,top+.003],
+          [outer,cutCeiling],
+          [0,cutCeiling]
+        ]));
+      }
+      // Sculpt local underside of the seat flush to steep slopes or tooth cusps
+      // before uniting with the bar ribbon so pins never float, intersect, or detach.
+      if(surfaceCount&&h===0){
+        const pinOff=anchorOffsets[i];
+        const base=anchorSurface[i].point,[u,v]=sectionAxes(normal);
+        const cutR=Math.max(anchorRadius,washerEnabled?washerOuter/2:0)+.35;
+        const gridN=17, step=(cutR*2)/(gridN-1), cutterReach=Math.max(10,width*2);
+        const seatCeiling=pinOff+thickness+(washerEnabled?washerHeight-washerEmbed:0)-Math.max(.20,thickness*.14);
+        let maxNeed=-Infinity;
+        const rawGrid=Array.from({length:gridN},(_,iy)=>Array.from({length:gridN},(_,ix)=>{
+          const gx=-cutR+ix*step, gy=-cutR+iy*step;
+          const probe=base.clone().addScaledVector(u,gx).addScaledVector(v,gy);
+          const hit=projectTriangle?projectTriangle.alongNormal(probe,normal,cutterReach):nearestSurface(probe,normal);
+          if(!hit)return pinOff-1;
+          const axial=hit.point.clone().sub(probe).dot(normal)+pinOff;
+          const clamped=Math.min(axial,seatCeiling);
+          if(clamped>maxNeed)maxNeed=clamped;
+          return clamped;
+        }));
+        if(maxNeed>pinOff+.015){
+          const ballR=.38;
+          const envGrid=Array.from({length:gridN},(_,iy)=>Array.from({length:gridN},(_,ix)=>{
+            let best=pinOff-1;
+            const y0=-cutR+iy*step, x0=-cutR+ix*step;
+            for(let jy=Math.max(0,iy-2);jy<=Math.min(gridN-1,iy+2);jy++){
+              const dy=(-cutR+jy*step)-y0;
+              for(let jx=Math.max(0,ix-2);jx<=Math.min(gridN-1,ix+2);jx++){
+                const dx=(-cutR+jx*step)-x0, dSq=dx*dx+dy*dy;
+                if(dSq>=ballR*ballR)continue;
+                const val=rawGrid[jy][jx]-(ballR-Math.sqrt(ballR*ballR-dSq));
+                if(val>best)best=val;
+              }
+            }
+            return best;
+          }));
+          const floorH=pinOff-4;
+          const cVerts=new Float32Array(gridN*gridN*2*3);
+          const putV=(idx,gx,gy,gz)=>{
+            const wp=base.clone().addScaledVector(u,gx).addScaledVector(v,gy).addScaledVector(normal,gz);
+            cVerts[idx*3]=wp.x;cVerts[idx*3+1]=wp.y;cVerts[idx*3+2]=wp.z;
+          };
+          for(let iy=0;iy<gridN;iy++)for(let ix=0;ix<gridN;ix++){
+            const gx=-cutR+ix*step, gy=-cutR+iy*step;
+            const flatIdx=iy*gridN+ix;
+            putV(flatIdx,gx,gy,envGrid[iy][ix]);
+            putV(gridN*gridN+flatIdx,gx,gy,floorH);
+          }
+          const cTris=[], botOff=gridN*gridN;
+          for(let iy=0;iy<gridN-1;iy++)for(let ix=0;ix<gridN-1;ix++){
+            const t0=iy*gridN+ix,t1=t0+1,t2=t0+gridN,t3=t2+1;
+            cTris.push(t0,t1,t3,t0,t3,t2);
+            const b0=botOff+t0,b1=botOff+t1,b2=botOff+t2,b3=botOff+t3;
+            cTris.push(b0,b3,b1,b0,b2,b3);
+          }
+          const pushQuad=(a0,a1,b0,b1)=>{cTris.push(a0,b0,b1,a0,b1,a1);};
+          for(let ix=0;ix<gridN-1;ix++){
+            pushQuad(ix,ix+1,botOff+ix,botOff+ix+1);
+            const rTop=(gridN-1)*gridN+ix;
+            pushQuad(rTop+1,rTop,botOff+rTop+1,botOff+rTop);
+          }
+          for(let iy=0;iy<gridN-1;iy++){
+            const l=iy*gridN, r=l+gridN-1;
+            pushQuad(l+gridN,l,botOff+l+gridN,botOff+l);
+            pushQuad(r,r+gridN,botOff+r,botOff+r+gridN);
+          }
+          const cutSolid=keep(new Manifold(new Mesh({numProp:3,vertProperties:cVerts,triVerts:new Uint32Array(cTris)})));
+          if(cutSolid.status()==='NoError'&&!cutSolid.isEmpty()){
+            const trimmed=keep(seat.subtract(cutSolid));
+            if(trimmed.status()==='NoError'&&!trimmed.isEmpty()){
+              const parts=trimmed.decompose();parts.forEach(keep);
+              seat=parts.reduce((best,cur)=>cur.volume()>best.volume()?cur:best,parts[0]);
+            }
+          }
+        }
+      }
+      recordStage(`assento ${i+1} depois do alívio`,seat);
+      bodies.push(seat);
+      // This plane belongs to the structure. Screw preview dimensions never
+      // participate in the fit against the scan.
+      const seatCenter=pos.clone().addScaledVector(normal,top);
+      screwSeats.push({position:seatCenter.toArray().map((value,j)=>value+shift[j]),normal:normal.toArray()});
+      const lip=Math.min(.24,thickness*.24,(Math.min(anchorRadius,washerEnabled?washerOuter/2:anchorRadius)-hole/2)*.48);
+      cutters.push(roundedBore(pos,normal,-thickness/2,boreTop,lip,Boolean(connector),washerChamfer));
+    });
+    const combined=keep(Manifold.union(bodies));
+    recordStage('união antes dos furos',combined);
+    const result=keep(combined.subtract(keep(Manifold.union(cutters))));
+    if(result.status()!=='NoError'||result.isEmpty())throw Error('Não foi possível construir uma malha válida.');
+    const components=result.decompose();components.forEach(keep);
+    const solidComponents=components.filter(c=>c.volume()>=1e-3);
+    if(solidComponents.length!==1)throw Error('A estrutura ficou desconectada. Aproxime os pontos ou aumente a largura. Volumes: '+components.map(c=>c.volume()).join(', '));
+    const mainSolid=shifted?keep(solidComponents[0].translate(shift)):solidComponents[0];
+    const mesh=mainSolid.getMesh(), vertices=new Float32Array(mesh.numVert*3);
+    for(let i=0;i<mesh.numVert;i++)vertices.set(mesh.vertProperties.slice(i*mesh.numProp,i*mesh.numProp+3),i*3);
+    const indices=repairQuantizedDegenerateFaces(vertices,new Uint32Array(mesh.triVerts));
+    const audit=auditMesh(vertices,indices);
+    const crossings=projectTriangle?.crossingPoints(shifted?shiftTriples(vertices,negShift):vertices,indices)??[];
+    const crossingPoint=crossings[0];
+    const surfaceCrossingPoint=crossingPoint?.map((v,i)=>v+shift[i])??null;
+    const curveSamples=samples.map(t=>({t,point:routePoint(t).toArray().map((value,i)=>value+shift[i])}));
+    return {crossingCount:crossings.length,
+      result:{vertices,indices,volume:mainSolid.volume(),triangles:indices.length/3,components:solidComponents.length,audit,surfaceCrossingPoint,screwSeats,curveSamples,
+      construction:{method:ribbonBuilt?'contoured-ribbon':'section-hulls',fallback:Boolean(surfaceCount&&!ribbonBuilt),reason:ribbonFailure,maxForwardCorrectionMm:ribbonBuilt?maxForwardCorrectionMm:null,...(stageAudits?{stageAudits}:{})},
+      approximation:{targetMm:tolerance,circularSegments,curveSmoothing:{maxSegmentLengthMm:projectTriangle?.5:2,maxNormalStepDeg:4},anchorRadiusMm:anchorRadius,circleSagittaMaxMm:radiusMax*(1-Math.cos(Math.PI/circularSegments)),sampledCurveDeviationMm:sampledDeviation,curveSegments:samples.length-1,surfaceFit:Boolean(surfaceCount),surfaceSamples:surfaceCount,surfaceTriangles:(surface?.triangles?.length||0)/9,numericalRepair:{maxCollapseEdgeMm:.01,removedTriangles:(mesh.triVerts.length-indices.length)/3,discardedComponents:components.length-solidComponents.length,discardedVolumeMm3:components.filter(c=>c.volume()<1e-3).reduce((sum,c)=>sum+c.volume(),0)},clearanceMm:effectiveOffset,surfaceSeatMarginMm,washerOuterMm:washerEnabled?washerOuter:null,washerHeightMm:washerEnabled?washerHeight:null,washerStandard:washerEnabled?{concentric:true,connectorRadiusMm:seatBaseRadius,transition:'oval-continuous',boreAxis:'pin-normal',countersink:washerChamfer?{radialMm:washerChamfer.radial,depthMm:washerChamfer.depth,profile:'conical screw-head seat'}:null}:null,scope:'Aproximação da curva amostrada, da superfície de referência e dos círculos; não representa tolerância da peça impressa, espessura mínima global ou encaixe clínico.'}}};
+  }finally{for(const obj of owned.reverse())obj.delete();}
+}

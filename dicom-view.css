@@ -1,0 +1,391 @@
+.dicom-exam {
+  display:none;
+  position:absolute;
+  inset:0;
+  z-index:12;
+  width:100%;
+  height:100%;
+  max-width:none;
+  max-height:none;
+  padding:0;
+  color:#edf3ff;
+  background:#0b1120;
+  border:1px solid #2b3a57;
+  border-radius:0;
+  overflow:hidden;
+}
+.dicom-exam::backdrop {background:#050912db}
+.dicom-header,.dicom-import,.dicom-adjust {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dicom-header,.dicom-import {padding:12px 18px;border-bottom:1px solid #23314c}
+.dicom-header {justify-content:space-between}
+.dicom-exam[open] {display:flex;flex-direction:column}
+.dicom-header,.dicom-import,.dicom-view-switch {flex:0 0 auto}
+.dicom-header h2,.dicom-header p,.dicom-panel h3 {margin:0}
+.dicom-header p,.dicom-import output,.dicom-adjust span {color:#aebbd4;font-size:12px}
+.dicom-import output[data-error=true] {color:#ffb3a0}
+.dicom-file {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.dicom-import input[type=file] {max-width:230px;color:inherit}
+.dicom-view-switch {display:flex;align-items:center;gap:8px;padding:10px 18px;border-bottom:1px solid #23314c;background:#0d1729}
+.dicom-view-tab {appearance:none;border:1px solid #344766;border-radius:7px;padding:8px 14px;background:#121f35;color:#dce7fb;font:600 12px inherit;cursor:pointer}
+.dicom-view-tab:hover {border-color:#66c7c7}
+.dicom-view-tab.is-active {background:#1e5d68;border-color:#66c7c7;color:#f5ffff}
+.dicom-view-hint {margin-left:6px;color:#aebbd4;font-size:12px}
+.dicom-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px;min-height:0;overflow:auto;flex:1}
+.dicom-panel {
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  height:clamp(210px,34dvh,450px);
+  min-width:0;
+  gap:6px;
+  background:#111a2b;
+  border:1px solid #2b3a57;
+  border-radius:10px;
+  padding:9px 12px;
+}
+.dicom-grid.view-composite {grid-template-columns:minmax(0,2fr) minmax(280px,1fr);grid-template-rows:repeat(3,minmax(0,1fr)) auto;height:clamp(560px,72dvh,820px)}
+.dicom-grid.view-composite .dicom-volume-panel {grid-column:1;grid-row:1 / span 3;height:auto}
+.dicom-grid.view-composite .dicom-plane-panel {grid-column:2;height:auto}
+.dicom-grid.view-composite .dicom-display {grid-column:1 / -1;grid-row:4}
+.dicom-grid.view-3d {grid-template-columns:minmax(0,1fr)}
+.dicom-grid.view-3d .dicom-volume-panel {height:clamp(430px,64dvh,760px)}
+.dicom-grid.view-3d .dicom-plane-panel,.dicom-grid.view-3d .dicom-display {display:none}
+.dicom-grid.view-2d .dicom-volume-panel {display:none}
+.dicom-grid.view-2d .dicom-plane-panel {height:clamp(260px,40dvh,520px)}
+.dicom-panel h3 {display:flex;justify-content:space-between;font-size:13px}
+.dicom-panel h3 output {color:#aebbd4;font-variant-numeric:tabular-nums}
+.dicom-slice,.dicom-render {display:grid;place-items:center;background:#060b16;border-radius:6px;overflow:hidden;min-height:0;container-type:size}
+.dicom-slice canvas {width:min(100cqw,calc(100cqh * var(--slice-ratio,1)));height:min(100cqh,calc(100cqw / var(--slice-ratio,1)));cursor:crosshair}
+.dicom-render canvas {display:block}
+.dicom-panel>input {width:100%;margin:0}
+.dicom-adjust label {display:flex;align-items:center;gap:8px;font-size:12px}
+.dicom-adjust input {width:105px}
+.dicom-display {grid-column:1/-1;padding:0 4px}
+.dicom-stage-controls {
+  position:absolute;
+  z-index:6;
+  top:132px;
+  left:82px;
+  right:auto;
+  width:min(760px,calc(100% - 164px));
+  border:1px solid rgba(255,224,210,.24);
+  border-radius:16px;
+  background:rgba(32,14,12,.72);
+  backdrop-filter:blur(16px) saturate(1.1);
+  color:#fff1e8;
+  box-shadow:0 12px 30px rgba(0,0,0,.22);
+  overflow:hidden;
+  /* The bar floats above the canvas. Only its controls should capture the
+     pointer; empty space must remain a valid OrbitControls drag surface. */
+  pointer-events:none;
+}
+.dicom-transform-controls {
+  position:absolute;
+  z-index:8;
+  top:72px;
+  left:82px;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  max-width:calc(100% - 164px);
+  padding:8px 10px;
+  border:1px solid rgba(255,224,210,.3);
+  border-radius:10px;
+  background:rgba(32,14,12,.9);
+  color:#fff1e8;
+  box-shadow:0 8px 18px rgba(0,0,0,.18);
+}
+.dicom-transform-controls strong {font-size:12px;white-space:nowrap}
+.dicom-align-controls {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dicom-align-controls select,.dicom-align-controls button {appearance:none;border:1px solid rgba(255,196,163,.45);border-radius:8px;background:rgba(30,12,10,.78);color:inherit;min-height:30px;padding:6px 9px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.dicom-align-controls select:focus-visible,.dicom-align-controls button:focus-visible {outline:2px solid #ffbd74;outline-offset:2px}
+.dicom-align-controls button[data-active="true"] {border-color:#ffbd74;background:rgba(226,108,59,.3)}
+.dicom-transform-controls small {max-width:240px;color:#e3c9bd;font-size:11px;line-height:1.25}
+.dicom-selection-controls {
+  position:absolute;
+  z-index:8;
+  top:116px;
+  left:82px;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  max-width:calc(100% - 164px);
+  padding:7px 9px;
+  border:1px solid rgba(255,224,210,.22);
+  border-radius:9px;
+  background:rgba(32,14,12,.84);
+  color:#fff1e8;
+  box-shadow:0 8px 18px rgba(0,0,0,.16);
+}
+.dicom-selection-controls button {appearance:none;border:1px solid rgba(255,196,163,.45);border-radius:8px;background:rgba(30,12,10,.78);color:inherit;min-height:29px;padding:5px 9px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
+.dicom-selection-controls button:hover,.dicom-selection-controls button[aria-pressed="true"] {border-color:#ffbd74;background:rgba(226,108,59,.3)}
+.dicom-selection-controls button:disabled {opacity:.45;cursor:not-allowed}
+.dicom-selection-controls output {max-width:220px;color:#e3c9bd;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dicomSelectionMarquee {position:absolute;z-index:7;pointer-events:none;border:1px solid #ffbd74;background:rgba(255,189,116,.12);box-shadow:0 0 0 1px rgba(30,12,10,.65);display:none}
+.dicom-main-layer {display:grid;gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,224,210,.13)}
+.dicom-main-layer[hidden] {display:none}
+.dicom-main-layer .range-label {margin-top:2px}
+.dicom-main-layer input[type=range] {width:100%}
+.dicom-layer-card-selected {outline:2px solid #ffbd74;outline-offset:2px}
+.viewport-wrap.dicom-dock-open .dicom-stage-controls {width:min(760px,calc(100% - var(--dicom-slice-reserve,464px) - 104px));max-width:calc(100% - var(--dicom-slice-reserve,464px) - 104px)}
+.dicom-stage-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-bottom:1px solid rgba(255,224,210,.12);pointer-events:auto}
+.dicom-stage-title {display:grid;gap:2px;min-width:0;pointer-events:none}
+.dicom-stage-title span {color:#ffad88;font-size:12px;font-weight:760;letter-spacing:.08em}
+.dicom-stage-title strong {font-size:12px;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dicom-stage-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.dicom-stage-body {display:grid;grid-template-columns:minmax(150px,1fr) minmax(160px,1.2fr) auto;align-items:center;gap:8px;padding:9px 12px;pointer-events:auto}
+.dicom-stage-controls.is-collapsed .dicom-stage-body {display:none}
+.dicom-stage-controls.is-collapsed {width:max-content;max-width:calc(100% - 164px)}
+.dicom-stage-controls.is-collapsed .dicom-stage-head {border-bottom:0}
+.dicom-stage-body-actions {grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
+.dicom-layer-stack {grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;padding:10px 12px;border:1px solid rgba(255,224,210,.14);border-radius:10px;background:rgba(12,8,8,.26)}
+.dicom-layer-heading {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.dicom-layer-heading>strong {font-size:13px;letter-spacing:.01em}
+.dicom-layer-lock {display:inline-flex!important;align-items:center;gap:6px!important;flex:0 0 auto;color:#fff1e8!important;font-size:11px!important;font-weight:700}
+.dicom-layer-lock input {margin:0}
+.dicom-layer-lock[data-locked="false"] {color:#ffbd74!important}
+.dicom-layer-stack label {display:flex;align-items:center;gap:7px;min-width:0;color:#f0d8cb;font-size:12px}
+.dicom-layer-stack input[type=checkbox] {accent-color:#e5672d}
+.dicom-layer-actions {grid-column:1/-1;display:flex;gap:7px;flex-wrap:wrap}
+.dicom-layer-stack small {grid-column:1/-1;color:#edbda5;font-size:12px;line-height:1.45}
+.dicom-layer-stack #dicomNerveLayer:disabled {opacity:.7}
+.dicom-stage-controls .dicom-layer-actions select {min-width:118px}
+.dicom-nerve-actions {align-items:center;color:#e4d6cb;font-size:11px}
+.dicom-nerve-actions output {align-self:center;color:#efc1ad;font-size:12px;font-variant-numeric:tabular-nums}
+.dicom-layer-stack #dicomTraceNerve.is-active {border-color:#f45d5d;background:#51262c}
+.dicom-slice-dock {position:absolute;z-index:12;top:70px;right:12px;bottom:auto;width:min(440px,calc(100% - 24px));height:calc(100% - 82px);min-width:min(300px,calc(100% - 24px));min-height:280px;max-width:calc(100% - 24px);max-height:calc(100% - 82px);display:flex;flex-direction:column;resize:both;overflow:auto;box-sizing:border-box;border:1px solid rgba(255,224,210,.24);border-radius:14px;background:rgba(16,15,22,.96);color:#edf3ff;backdrop-filter:blur(16px)}
+.dicom-slice-dock[hidden] {display:none}
+.dicom-slice-dock-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.1)}
+.dicom-slice-dock-head>div {display:grid;gap:3px;min-width:0}
+.dicom-slice-dock-head strong {font-size:12px}
+.dicom-slice-dock-head span {color:#c7c3cc;font-size:12px;line-height:1.4}
+.dicom-slice-dock-head button {appearance:none;border:1px solid rgba(255,196,163,.4);border-radius:8px;background:rgba(30,12,10,.7);color:#fff1e8;padding:7px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.dicom-slice-dock-actions {display:flex!important;align-items:center;gap:6px;flex:0 0 auto}
+.dicom-slice-dock-content {display:flex;flex:1;flex-direction:column;min-height:0;overflow:auto}
+.dicom-slice-dock .dicom-view-switch {gap:5px;padding:7px 9px;flex-wrap:wrap}
+.dicom-slice-dock .dicom-view-tab {padding:7px 10px;font-size:12px}
+.dicom-slice-dock .dicom-view-hint {flex-basis:100%;margin:0;font-size:12px}
+.dicom-slice-dock .dicom-grid,.dicom-slice-dock .dicom-grid.view-2d {display:grid;flex:1;grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(3,minmax(150px,1fr));gap:8px;padding:8px;min-height:0;height:auto;overflow:auto}
+.dicom-slice-dock .dicom-grid[hidden] {display:none}
+.dicom-slice-dock .dicom-grid.view-composite {grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(3,minmax(150px,1fr));height:auto}
+.dicom-slice-dock .dicom-grid.view-composite .dicom-volume-panel,.dicom-slice-dock .dicom-grid.view-composite .dicom-display {display:none}
+.dicom-slice-dock .dicom-grid.view-2d .dicom-volume-panel {display:none}
+.dicom-slice-dock .dicom-grid.view-2d .dicom-plane-panel,.dicom-slice-dock .dicom-grid.view-composite .dicom-plane-panel {display:grid;height:auto;min-height:0;grid-column:auto;grid-row:auto}
+.dicom-slice-dock .dicom-panel {height:auto;min-height:0;padding:7px 9px}
+.dicom-layer-option {position:relative;padding-left:2px}
+.dicom-layer-option::before {width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:var(--layer-color);content:""}
+.dicom-layer-option[data-layer="bone"] {--layer-color:#e4d7b4}
+.dicom-layer-option[data-layer="soft"] {--layer-color:#c98982}
+.dicom-layer-option[data-layer="scan"] {--layer-color:#8b9cf0}
+.dicom-layer-option[data-layer="nerve"] {--layer-color:#35d4c3}
+.dicom-layer-stack .dicom-soft-opacity {grid-column:1/-1;display:grid;grid-template-columns:minmax(165px,auto) minmax(90px,1fr) 40px;align-items:center;gap:8px;color:#edbda5;font-size:12px}
+.dicom-layer-stack .dicom-soft-opacity input {width:100%;min-width:0;margin:0}
+.dicom-layer-stack .dicom-soft-opacity output {color:#fff1e8;text-align:right;font-variant-numeric:tabular-nums}
+.dicom-layer-stack #dicomRegistrationGuide {grid-column:1/-1;color:#c1ccdc;font-size:12px;line-height:1.45}
+.dicom-layer-stack #dicomRegistrationStatus {grid-column:1/-1;color:#e2e9f2;font-size:12px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.dicom-layer-stack #dicomRegistrationStatus[data-state="error"] {color:#ffb3a0}
+.dicom-layer-stack #dicomRegistrationStatus[data-state="success"] {color:#80d8c7}
+.dicom-layer-stack .dicom-patient-match {grid-column:1/-1;color:#e3c9bd;font-size:12px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.dicom-layer-stack .dicom-patient-match[data-state="match"] {color:#80d8c7}
+.dicom-layer-stack .dicom-patient-match[data-state="mismatch"] {color:#ffb3a0;font-weight:700}
+.viewport.dicom-split {right:var(--dicom-slice-reserve,464px)}
+.viewport-wrap.dicom-dock-open .side-rail-right {right:calc(var(--dicom-slice-reserve,464px) + 10px)}
+.viewport-wrap.dicom-dock-open .side-rail-right button small {right:auto;left:calc(100% + 9px)}
+.dicom-stage-controls > * {pointer-events:auto}
+.dicom-stage-controls > #dicomStageStatusMount {pointer-events:none}
+.dicom-stage-controls button,.dicom-stage-controls select {
+  appearance:none;
+  border:1px solid rgba(255,196,163,.45);
+  border-radius:9px;
+  background:rgba(30,12,10,.7);
+  color:inherit;
+  min-height:30px;
+  padding:6px 9px;
+  font:inherit;
+  font-size:12px;
+  font-weight:600;
+}
+.dicom-stage-controls button {cursor:pointer}
+.dicom-stage-controls button:hover {border-color:#ffb28d;background:rgba(226,108,59,.28)}
+.dicom-stage-controls output {display:block;max-width:100%;color:#e3c9bd;font-size:11px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dicom-stage-controls #dicomStageSeriesMount,
+.dicom-stage-controls #dicomStageAdjustMount {min-width:0}
+.dicom-stage-controls #dicomStageSeriesMount select {width:100%;max-width:100%}
+.dicom-stage-controls label {display:flex;align-items:center;gap:5px;color:#e3c9bd;font-size:11px}
+.dicom-stage-controls input[type=range] {width:90px}
+.viewport.dicom-active {cursor:grab}
+.viewport.dicom-active:active {cursor:grabbing}
+@media(max-width:700px){
+  .dicom-view-switch {padding:9px 12px;flex-wrap:wrap}
+  .dicom-view-hint {flex-basis:100%;margin-left:0}
+  .dicom-grid {grid-template-columns:minmax(0,1fr)}
+  .dicom-grid.view-composite {grid-template-columns:minmax(0,1fr);grid-template-rows:none;height:auto}
+  .dicom-grid.view-composite .dicom-volume-panel,.dicom-grid.view-composite .dicom-plane-panel,.dicom-grid.view-composite .dicom-display {grid-column:auto;grid-row:auto}
+  .dicom-panel,.dicom-grid.view-3d .dicom-volume-panel,.dicom-grid.view-composite .dicom-volume-panel,.dicom-grid.view-composite .dicom-plane-panel {height:290px}
+  .dicom-header,.dicom-import {padding:9px 12px}
+  .dicom-transform-controls {top:58px;left:8px;max-width:calc(100% - 16px);align-items:flex-start;flex-direction:column}
+  .dicom-stage-controls {top:148px;left:8px;width:calc(100% - 16px)}
+  .dicom-stage-head {align-items:flex-start;flex-direction:column}
+  .dicom-stage-controls.is-collapsed {width:max-content;max-width:calc(100% - 16px)}
+  .dicom-stage-controls.is-collapsed .dicom-stage-head {align-items:center;flex-direction:row}
+  .dicom-stage-actions {width:100%;justify-content:flex-start}
+  .dicom-stage-body {grid-template-columns:minmax(0,1fr);align-items:stretch}
+  .dicom-layer-stack {grid-template-columns:minmax(0,1fr)}
+  .dicom-slice-dock {top:54px;right:8px;width:min(400px,calc(100% - 16px));height:calc(100% - 62px);min-width:min(280px,calc(100% - 16px));min-height:240px;max-width:calc(100% - 16px);max-height:calc(100% - 62px)}
+  .dicom-slice-dock-actions {flex-direction:column;align-items:stretch}
+  .dicom-stage-controls output {max-width:none}
+}
+@media (min-width:701px) and (max-width:850px){
+  .dicom-stage-controls{left:16px;width:min(760px,calc(100% - 32px))}
+  .dicom-stage-controls.is-collapsed{max-width:calc(100% - 32px)}
+}
+
+html[data-theme="light"] .dicom-exam{color:#29312e;background:#e9eeed;border-color:rgba(45,57,52,.18)}
+html[data-theme="light"] .dicom-exam::backdrop{background:rgba(31,24,20,.45)}
+html[data-theme="light"] .dicom-header,html[data-theme="light"] .dicom-import,html[data-theme="light"] .dicom-view-switch{border-color:rgba(61,45,35,.14)}
+html[data-theme="light"] .dicom-view-switch{background:#ebe6de}
+html[data-theme="light"] .dicom-header p,html[data-theme="light"] .dicom-import output,html[data-theme="light"] .dicom-adjust span,html[data-theme="light"] .dicom-view-hint{color:#67594f}
+html[data-theme="light"] .dicom-view-tab{background:#fffdfa;border-color:rgba(61,45,35,.2);color:#40332b}
+html[data-theme="light"] .dicom-view-tab:hover{border-color:#bd4d26}
+html[data-theme="light"] .dicom-view-tab.is-active{background:#f0e1d7;border-color:#bd4d26;color:#762f17}
+html[data-theme="light"] .dicom-panel{background:#faf8f3;border-color:rgba(61,45,35,.16)}
+html[data-theme="light"] .dicom-panel h3 output{color:#67594f}
+html[data-theme="light"] .dicom-slice,html[data-theme="light"] .dicom-render{background:#e0e6e4}
+html[data-theme="light"] .dicom-stage-controls{background:rgba(255,253,250,.9);border-color:rgba(61,45,35,.2);color:#30251f;box-shadow:0 10px 26px rgba(54,38,27,.1)}
+html[data-theme="light"] .dicom-transform-controls{background:rgba(255,253,250,.94);border-color:rgba(61,45,35,.2);color:#30251f;box-shadow:0 8px 18px rgba(54,38,27,.1)}
+html[data-theme="light"] .dicom-align-controls select,html[data-theme="light"] .dicom-align-controls button{background:#fffdfa;border-color:rgba(61,45,35,.2);color:#30251f}
+html[data-theme="light"] .dicom-transform-controls small{color:#62544a}
+html[data-theme="light"] .dicom-stage-head{border-color:rgba(61,45,35,.12)}
+html[data-theme="light"] .dicom-stage-title span{color:#8b3b1d}
+html[data-theme="light"] .dicom-layer-stack{background:rgba(245,241,235,.92);border-color:rgba(61,45,35,.14)}
+html[data-theme="light"] .dicom-layer-stack label,html[data-theme="light"] .dicom-layer-stack .dicom-soft-opacity,html[data-theme="light"] .dicom-layer-stack small,html[data-theme="light"] .dicom-layer-stack #dicomRegistrationGuide,html[data-theme="light"] .dicom-layer-stack #dicomRegistrationStatus{color:#51433a}
+html[data-theme="light"] .dicom-layer-stack .dicom-patient-match{color:#51433a}
+html[data-theme="light"] .dicom-layer-stack .dicom-patient-match[data-state="match"]{color:#237463}
+html[data-theme="light"] .dicom-layer-stack .dicom-patient-match[data-state="mismatch"]{color:#a3341e}
+html[data-theme="light"] .dicom-layer-stack .dicom-soft-opacity output{color:#30251f}
+html[data-theme="light"] .dicom-stage-controls button,html[data-theme="light"] .dicom-stage-controls select,html[data-theme="light"] .dicom-slice-dock-head button{background:#fffdfa;border-color:rgba(61,45,35,.2);color:#30251f}
+html[data-theme="light"] .dicom-stage-controls button:hover{border-color:#bd4d26;background:#f4e8df}
+html[data-theme="light"] .dicom-stage-controls output,html[data-theme="light"] .dicom-stage-controls label{color:#5e4e44}
+html[data-theme="light"] .dicom-slice-dock{background:rgba(250,248,243,.96);border-color:rgba(61,45,35,.2);color:#30251f}
+html[data-theme="light"] .dicom-slice-dock-head{border-color:rgba(61,45,35,.13)}
+html[data-theme="light"] .dicom-slice-dock-head span{color:#62544a}
+@media(prefers-reduced-transparency:reduce){html[data-theme="light"] .dicom-stage-controls,html[data-theme="light"] .dicom-slice-dock{background:#faf8f3;backdrop-filter:none}}
+
+/* Compact workspace chrome: the complete labels remain available through
+   aria/title, while the canvas keeps a quiet, unobstructed control row. */
+.dicom-transform-controls {
+  top:72px;
+  left:82px;
+  gap:5px;
+  width:max-content;
+  max-width:calc(100% - 164px);
+  padding:5px 6px;
+  border-radius:9px;
+}
+.dicom-transform-icon {
+  display:inline-grid;
+  place-items:center;
+  width:25px;
+  height:25px;
+  flex:0 0 25px;
+  border-radius:7px;
+  background:rgba(226,108,59,.2);
+  color:#ffd1bc;
+  font-size:17px;
+  line-height:1;
+}
+.dicom-align-controls {gap:4px;flex-wrap:nowrap}
+.dicom-align-controls select,.dicom-align-controls button {
+  min-height:28px;
+  height:28px;
+  padding:4px 7px;
+  border-radius:7px;
+  font-size:11px;
+}
+.dicom-align-controls select {max-width:104px}
+.dicom-align-controls button {
+  width:31px;
+  min-width:31px;
+  padding:4px;
+  overflow:hidden;
+  font-size:0;
+}
+.dicom-align-controls button::before {content:'↔';font-size:16px;line-height:1}
+.dicom-align-controls button[data-active="true"]::before {content:'✓';font-size:15px}
+.viewport-wrap.dicom-dock-open .dicom-transform-controls {
+  max-width:calc(100% - var(--dicom-slice-reserve,464px) - 104px);
+}
+.viewport-wrap.dicom-dock-open .side-rail-right {
+  right:calc(var(--dicom-slice-reserve,464px) + 18px);
+  z-index:7;
+}
+.viewport-wrap.dicom-dock-open .dicom-slice-dock {z-index:14}
+.dicom-stage-controls.is-collapsed {border-radius:11px}
+.viewport-wrap.dicom-dock-open .dicom-stage-controls.is-collapsed {
+  width:max-content !important;
+  max-width:min(330px,calc(100% - var(--dicom-slice-reserve,464px) - 32px));
+}
+.dicom-stage-controls.is-collapsed .dicom-stage-head {padding:7px 9px;gap:8px}
+.dicom-stage-title {display:flex;align-items:baseline;gap:7px}
+.dicom-stage-title span {font-size:10px;letter-spacing:.1em}
+.dicom-stage-title strong {font-size:11px}
+.dicom-stage-actions button {min-height:27px;padding:4px 8px;font-size:11px}
+.dicom-slice-dock-head {padding:7px 9px;gap:8px}
+.dicom-slice-dock-head strong {font-size:11px}
+.dicom-slice-dock-head span {max-width:190px;font-size:10px;line-height:1.25}
+.dicom-slice-dock-head button {min-height:27px;padding:4px 8px;font-size:11px}
+/* DICOM actions live in the bottom dock; keep the canvas header unobstructed. */
+.dicom-transform-controls {display:none!important}
+.dicom-stage-controls {top:auto;bottom:44px;left:12px;right:12px;width:min(760px,calc(100% - 24px));max-width:calc(100% - 24px)}
+.dicom-stage-controls.is-collapsed {display:none}
+.viewport-wrap .dicom-slice-dock{height:calc(100% - 82px - var(--viewport-footer-height,48px));max-height:calc(100% - 82px - var(--viewport-footer-height,48px));min-height:min(280px,calc(100% - 82px - var(--viewport-footer-height,48px)))}
+@media(max-width:700px){
+  .dicom-align-controls {flex-wrap:wrap}
+  .dicom-stage-controls {bottom:72px;left:8px;right:8px;width:calc(100% - 16px);max-width:calc(100% - 16px)}
+  .dicom-stage-title {display:grid;gap:1px}
+  .dicom-slice-dock-head span {display:none}
+}
+/* Keep the planning rail pinned to the viewport edge. The cuts dock leaves a
+   dedicated gutter so its controls never cover the rail. */
+.viewport-wrap.dicom-dock-open .side-rail-right {right:4px;z-index:16}
+.viewport-wrap.dicom-dock-open .side-rail-right button small {right:calc(100% + 9px);left:auto}
+.viewport-wrap.dicom-dock-open .dicom-slice-dock {right:70px;width:min(440px,calc(100% - 82px));max-width:calc(100% - 82px)}
+@media(max-width:700px){
+  .viewport-wrap.dicom-dock-open .side-rail-right {right:4px}
+  .viewport-wrap.dicom-dock-open .dicom-slice-dock {right:60px;width:calc(100% - 68px);max-width:calc(100% - 68px)}
+}
+.dicom-stage-controls {
+  /* Keep the full DICOM configuration panel inside the canvas gutter. It must
+     not be placed underneath either floating tool rail. */
+  left:82px;
+  right:82px;
+  width:auto;
+  max-width:none;
+  z-index:18;
+}
+.viewport-wrap.dicom-dock-open .dicom-stage-controls {
+  right:calc(var(--dicom-slice-reserve,464px) + 82px);
+  width:auto;
+  max-width:none;
+}
+@media(max-width:700px){
+  .dicom-stage-controls {left:8px;right:8px;width:auto;max-width:none}
+  .viewport-wrap.dicom-dock-open .dicom-stage-controls {right:8px;width:auto;max-width:none}
+}
+.dicom-workbench{width:min(1100px,94vw);max-width:98vw;height:92vh;max-height:96vh;box-sizing:border-box;padding:20px;border:1px solid #8f7263;border-radius:12px;background:#1c1918;color:#f7ede5;overflow:auto}
+.dicom-workbench::backdrop{background:#000b}
+.dicom-workbench header,.dicom-workbench nav,.workbench-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.dicom-workbench header{justify-content:space-between}
+.dicom-workbench h2{font-size:18px;margin:0}
+.dicom-workbench p,.dicom-workbench output{font-size:13px;line-height:1.5;display:block;margin:10px 0}
+.dicom-workbench button,.dicom-workbench select{padding:8px;border:1px solid #887364;border-radius:6px;background:#302622;color:#fff;font:inherit;font-size:12px}
+.dicom-workbench button[aria-pressed=true]{background:#8c4429}
+.dicom-workbench label{font-size:12px;display:flex;align-items:center;gap:6px}
+.dicom-workbench input{width:110px}
+.workbench-image{background:#000;overflow:auto;max-height:65vh;text-align:center;min-height:240px}
+.workbench-image canvas{width:100%;height:auto;max-width:none;display:block;cursor:crosshair;margin:auto}
+.dicom-workbench{font-family:system-ui,sans-serif}
+.dicom-workbench button[data-undo],.dicom-workbench button[data-redo]{display:inline-flex;align-items:center;gap:5px}
+.dicom-workbench button:disabled{opacity:.4;cursor:default}
+.dicom-workbench.is-expanded{width:98vw;height:96vh}
+.dicom-workbench.is-expanded .workbench-image{max-height:76vh}
+.dicom-plane-panel h3 button{font-size:11px;padding:4px;margin-left:auto;cursor:pointer}

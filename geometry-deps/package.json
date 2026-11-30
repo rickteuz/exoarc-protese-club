@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "@cornerstonejs/jpeg-lossless-decoder-js": "2.2.1",
+    "@zip.js/zip.js": "2.25.0",
+    "dicom-parser": "1.8.21",
+    "manifold-3d": "3.5.4",
+    "node-unrar-js": "2.0.2",
+    "three": "0.160.0"
+  }
+}

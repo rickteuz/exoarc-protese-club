@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Revisão de camadas STL · Prótese Club</title>
+  <script src="./theme.js"></script>
+  <style>
+    :root{color-scheme:dark;--bg:#101114;--panel:#17191e;--line:#2c3038;--text:#e8e9ec;--muted:#969ba6;--accent:#86a9d8}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable","Segoe UI",sans-serif}
+    header{height:64px;padding:0 22px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:#131519}
+    header strong{font-size:14px;font-weight:600;letter-spacing:.01em}header span{font-size:12px;color:var(--muted)}
+    main{display:grid;grid-template-columns:320px 1fr;height:calc(100vh - 64px)}aside{overflow:auto;padding:18px;border-right:1px solid var(--line);background:var(--panel)}
+    .section{margin-bottom:20px}.section h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#aeb4c0;margin:0 0 10px}
+    button,.file-button{width:100%;border:1px solid #3a414d;background:#20242b;color:var(--text);border-radius:7px;padding:10px 12px;text-align:left;font:inherit;cursor:pointer}
+    button:hover,.file-button:hover{background:#292f38}.file-button{display:block;text-align:center;background:#273141;border-color:#43546d}.file-button input{display:none}
+    .hint{color:var(--muted);font-size:12px;margin:9px 0 0}.status{padding:9px 10px;border:1px solid var(--line);border-radius:7px;color:#b9c4d4;font-size:12px;background:#13161b}
+    .layers{display:grid;gap:8px}.layer{border:1px solid var(--line);border-radius:7px;padding:9px;background:#13161b}.layer-top{display:flex;align-items:center;gap:8px}.layer-top input{accent-color:var(--accent)}.layer-name{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.layer-meta{font:10px/1.4 ui-monospace,Consolas,monospace;color:var(--muted);margin:6px 0 0 24px}.opacity{display:flex;align-items:center;gap:7px;margin:6px 0 0 24px;color:var(--muted);font-size:10px}.opacity input{flex:1;min-width:0}
+    .viewport{position:relative;min-width:0;min-height:0}.canvas{width:100%;height:100%;display:block}.hud{position:absolute;left:16px;top:14px;max-width:380px;background:#15181ddd;border:1px solid var(--line);border-radius:7px;padding:9px 11px;color:#c5cad3;font-size:12px;pointer-events:none}.empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);text-align:center;padding:30px;pointer-events:none}.empty strong{display:block;color:var(--text);font-size:16px;margin-bottom:6px}
+    .header-actions{display:flex;align-items:center;gap:14px}.theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:auto;text-align:center;padding:7px 10px}.theme-toggle svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+    html[data-theme="light"]{color-scheme:light;--bg:#eff2f1;--panel:#f7f9f8;--line:rgba(45,57,52,.16);--text:#29312e;--muted:#58635e;--accent:#a83f1e}
+    html[data-theme="light"] body{background:var(--bg);color:var(--text)}html[data-theme="light"] header{background:rgba(247,249,248,.94);backdrop-filter:blur(12px);border-color:var(--line)}html[data-theme="light"] aside{background:var(--panel)}html[data-theme="light"] .section h2{color:#394641}
+    html[data-theme="light"] button,html[data-theme="light"] .file-button{background:#fffdfa;border-color:var(--line);color:var(--text)}html[data-theme="light"] button:hover,html[data-theme="light"] .file-button:hover{background:#f2eae2;border-color:rgba(189,77,38,.35)}html[data-theme="light"] .file-button{background:#f5eee7;border-color:#ddcbbb}
+    html[data-theme="light"] .status,html[data-theme="light"] .layer{background:#fffdfa;border-color:var(--line);color:var(--text)}html[data-theme="light"] .status{color:var(--muted)}html[data-theme="light"] .hud{background:rgba(255,253,250,.9);color:var(--text);border-color:var(--line);backdrop-filter:blur(10px)}
+    html[data-theme="light"] .empty{color:var(--muted)}html[data-theme="light"] .empty strong{color:var(--text)}html[data-theme="light"] input[type=range],html[data-theme="light"] input[type=checkbox]{accent-color:var(--accent)}
+    .layer-meta,.opacity{font-size:12px}
+    @media(prefers-reduced-transparency:reduce){header,.hud{backdrop-filter:none!important}}
+    @media(max-width:760px){.header-actions>span{display:none}.header-actions{gap:0}}
+    @media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:42vh 1fr;height:auto;min-height:calc(100vh - 64px)}aside{grid-row:2;border-right:0;border-top:1px solid var(--line)}.viewport{grid-row:1;min-height:42vh}}
+  </style>
+  <script type="importmap">{"imports":{"three":"./geometry-deps/node_modules/three/build/three.module.js","three/addons/":"./geometry-deps/node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+  <header><strong>Revisão de camadas STL</strong><div class="header-actions"><span>Local · arquivos permanecem neste computador</span><button class="theme-toggle" data-theme-toggle type="button"></button></div></header>
+  <main>
+    <aside>
+      <div class="section"><h2>Arquivos para comparar</h2><label class="file-button">Selecionar os STL da pasta Downloads<input id="files" type="file" accept=".stl,model/stl" multiple></label><p class="hint">Selecione os STL enviados. A cena mantém cada arquivo separado e centraliza a visualização sem alterar as coordenadas relativas.</p></div>
+      <div class="section"><h2>Estado da análise</h2><div class="status" id="status">Aguardando arquivos STL.</div></div>
+      <div class="section"><h2>Camadas</h2><div class="layers" id="layers"></div></div>
+      <div class="section"><h2>Visualização</h2><button id="fit">Enquadrar conjunto</button><p class="hint">Arraste para girar · roda para aproximar · botão direito para deslocar. Use a opacidade para conferir superfícies sobrepostas.</p></div>
+      <div class="section"><h2>Limites</h2><p class="hint">Esta prévia compara posição e sobreposição geométrica. Não confirma anatomia, escala clínica ou aptidão para fabricação. O arquivo Blender não é carregado por este visualizador.</p></div>
+    </aside>
+    <section class="viewport"><canvas class="canvas" id="view"></canvas><div class="hud" id="hud">Nenhuma malha carregada</div><div class="empty" id="empty"><div><strong>Carregue as camadas</strong>Selecione os STL para visualizar a composição</div></div></section>
+  </main>
+  <script type="module">
+    import * as THREE from 'three';
+    import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    const canvas=document.querySelector('#view'), scene=new THREE.Scene();scene.background=new THREE.Color(document.documentElement.dataset.theme==='light'?'#eff2f1':'#101114');
+    const camera=new THREE.PerspectiveCamera(38,1,.01,100000);camera.up.set(0,0,1);
+    const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    scene.add(new THREE.HemisphereLight(0xffffff,0x353943,2));
+    const key=new THREE.DirectionalLight(0xffffff,2.5);key.position.set(-1,-2,3);scene.add(key);
+    const fill=new THREE.DirectionalLight(0xb8c9e8,1.2);fill.position.set(2,1,1);scene.add(fill);
+    const controls=new OrbitControls(camera,canvas);controls.enableDamping=true;controls.target.set(0,0,0);
+    const grid=new THREE.GridHelper(140,14,0x373d47,0x252a32);grid.rotation.x=Math.PI/2;grid.position.z=0;scene.add(grid);
+    document.addEventListener('exo-theme-change',event=>{const light=event.detail.theme==='light';scene.background=new THREE.Color(light?'#eff2f1':'#101114');grid.material.color.setHex(light?0xc3cbc8:0x373d47);grid.material.color2.setHex(light?0xd9dfdd:0x252a32);});
+    const loader=new STLLoader(), layersRoot=new THREE.Group();scene.add(layersRoot);let loaded=[];
+    const palette=[0xaeb8c7,0xd5a28f,0x84a6d1,0xd9bd80,0x9bc0a4,0xb79bd2,0xe1a66f,0x8db7bc];
+    const resize=()=>{const r=canvas.getBoundingClientRect();renderer.setSize(r.width,r.height,false);camera.aspect=r.width/Math.max(r.height,1);camera.updateProjectionMatrix();};new ResizeObserver(resize).observe(canvas);resize();
+    function fit(){const box=new THREE.Box3().setFromObject(layersRoot);if(box.isEmpty())return;const center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),radius=Math.max(size.length()/2,1);controls.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(radius*1.55,-radius*1.85,radius*1.3));camera.near=Math.max(radius/5000,.01);camera.far=radius*100;camera.updateProjectionMatrix();controls.update();}
+    document.querySelector('#fit').onclick=fit;
+    function setStatus(text){document.querySelector('#status').textContent=text;}
+    function renderLayers(){const root=document.querySelector('#layers');root.replaceChildren();loaded.forEach((entry,index)=>{const card=document.createElement('div');card.className='layer';const top=document.createElement('div');top.className='layer-top';const check=document.createElement('input');check.type='checkbox';check.checked=entry.mesh.visible;check.onchange=()=>entry.mesh.visible=check.checked;const swatch=document.createElement('span');swatch.style.cssText=`width:9px;height:9px;border-radius:50%;background:#${entry.material.color.getHexString()}`;const label=document.createElement('span');label.className='layer-name';label.textContent=entry.file.name;top.append(check,swatch,label);const meta=document.createElement('div');meta.className='layer-meta';const b=entry.geometry.boundingBox,s=b.getSize(new THREE.Vector3());meta.textContent=`${entry.geometry.attributes.position.count/3|0} tri · ${s.x.toFixed(1)} × ${s.y.toFixed(1)} × ${s.z.toFixed(1)} unidades*`;const opacity=document.createElement('label');opacity.className='opacity';opacity.append(document.createTextNode('Opacidade'));const range=document.createElement('input');range.type='range';range.min='8';range.max='100';range.value='100';range.oninput=()=>{entry.material.opacity=Number(range.value)/100;entry.material.transparent=range.value!=='100';entry.material.depthWrite=range.value==='100';};opacity.append(range);card.append(top,meta,opacity);root.append(card);});}
+    document.querySelector('#files').addEventListener('change',async event=>{const files=[...event.target.files].filter(f=>/\.stl$/i.test(f.name));if(!files.length)return;setStatus(`Carregando ${files.length} malhas… arquivos grandes podem levar alguns segundos.`);for(const entry of loaded){layersRoot.remove(entry.mesh);entry.geometry.dispose();entry.material.dispose();}loaded=[];renderLayers();try{for(let i=0;i<files.length;i++){const file=files[i];setStatus(`Lendo ${i+1}/${files.length}: ${file.name}`);await new Promise(resolve=>setTimeout(resolve,20));const geometry=loader.parse(await file.arrayBuffer());if(!geometry.attributes.position?.count)throw Error(`Malha sem triângulos: ${file.name}`);geometry.computeBoundingBox();const color=palette[i%palette.length],material=new THREE.MeshStandardMaterial({color,roughness:.72,metalness:.02,side:THREE.DoubleSide});const mesh=new THREE.Mesh(geometry,material);mesh.userData.fileName=file.name;layersRoot.add(mesh);loaded.push({file,geometry,material,mesh});renderLayers();}document.querySelector('#empty').style.display='none';fit();const box=new THREE.Box3().setFromObject(layersRoot),size=box.getSize(new THREE.Vector3());document.querySelector('#hud').textContent=`${loaded.length} camadas · conjunto ${size.x.toFixed(1)} × ${size.y.toFixed(1)} × ${size.z.toFixed(1)} unidades · *STL não guarda unidade`;setStatus(`${loaded.length} malhas carregadas. Ative/desative camadas e ajuste a opacidade.`);}catch(error){setStatus(`Falha ao carregar: ${error.message}`);}});
+    async function loadReviewSet(){
+      const names=['NERVO 2.stl','NERVO 1.stl','MD.stl','PARAFUSOS.stl','PROTESE.stl','NERVO.stl','GENGIVA ENVIAR.stl','MANDIBULA ENVIAR.stl'];
+      try{for(let i=0;i<names.length;i++){const name=names[i];setStatus(`Comparando arquivos ${i+1}/${names.length}: ${name}`);const response=await fetch(`/_tmp_mesh_review/${encodeURIComponent(name)}`);if(!response.ok)throw Error(`Não foi possível abrir ${name}`);const geometry=loader.parse(await response.arrayBuffer());geometry.computeBoundingBox();const material=new THREE.MeshStandardMaterial({color:palette[i%palette.length],roughness:.72,metalness:.02,side:THREE.DoubleSide});const mesh=new THREE.Mesh(geometry,material);layersRoot.add(mesh);loaded.push({file:{name},geometry,material,mesh});renderLayers();}loaded[2].mesh.visible=false;loaded[5].mesh.visible=false;loaded[6].material.opacity=.4;loaded[6].material.transparent=true;loaded[6].material.depthWrite=false;renderLayers();document.querySelector('#empty').style.display='none';fit();const box=new THREE.Box3().setFromObject(layersRoot),size=box.getSize(new THREE.Vector3());document.querySelector('#hud').textContent=`${loaded.length} camadas · conjunto ${size.x.toFixed(1)} × ${size.y.toFixed(1)} × ${size.z.toFixed(1)} unidades · *STL não guarda unidade`;setStatus(`${loaded.length} malhas carregadas. Duas variantes semelhantes começam ocultas; use os controles para comparar.`);}catch(error){setStatus(`Falha ao carregar: ${error.message}`);}
+    }
+    if(new URLSearchParams(location.search).has('previewAll'))loadReviewSet();
+    function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);}animate();
+  </script>
+</body>
+</html>
