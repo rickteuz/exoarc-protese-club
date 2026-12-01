@@ -2,18 +2,16 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-const envText = await readFile(new URL('../.env.local', import.meta.url), 'utf8').catch(() => {
-  throw new Error('Crie .env.local com VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY antes de compilar o portal.');
-});
+const envText = await readFile(new URL('../.env.local', import.meta.url), 'utf8').catch(() => '');
 
 const env = Object.fromEntries(envText.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#')).map((line) => {
   const separator = line.indexOf('=');
   return separator < 0 ? [line.trim(), ''] : [line.slice(0, separator).trim(), line.slice(separator + 1).trim().replace(/^(['"])(.*)\1$/, '$2')];
 }));
 
-const url = env.VITE_SUPABASE_URL;
-const key = env.VITE_SUPABASE_PUBLISHABLE_KEY;
-const r2Api = env.VITE_EXO_R2_API_URL || '';
+const url = process.env.VITE_SUPABASE_URL || env.VITE_SUPABASE_URL;
+const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const r2Api = process.env.VITE_EXO_R2_API_URL || env.VITE_EXO_R2_API_URL || '';
 if (!url || !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) throw new Error('VITE_SUPABASE_URL inválida em .env.local.');
 if (!key || !key.startsWith('sb_publishable_')) throw new Error('Use a chave sb_publishable_ do projeto ExoHG em .env.local.');
 
