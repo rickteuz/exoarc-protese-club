@@ -4,6 +4,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { surfacePose } from './pin-positioning.mjs';
 import { heightPosition } from './pin-height.mjs';
 import { buildFailureGuidance } from './build-guidance.mjs?v=4';
@@ -12,17 +13,40 @@ import { viewBasisFromSize } from './stl-view.mjs';
 import { computeVertexDistanceMap, MAX_GINGIVA_PENETRATION_MM } from './distance-map.mjs?v=7';
 import { buildSurgicalProtocolHtml } from './surgical-protocol.mjs?v=1';
 import { alignSurfaceNormalsToPins, signedSurfaceClearance } from './surface-clearance.mjs?v=5';
+import { createSurfaceProjector } from './surface-projector.mjs';
 import { analyzeScanGeometry } from './scan-analysis.mjs';
 import { pickRulerPoint, rulerDistance, rulerPointVisible } from './ruler.mjs';
 import { decorateSidebars } from './sidebar-icons.mjs';
 import { installCtrlPan } from './viewport-navigation.mjs';
 import { findDicomSurface, fitDistanceForBox, dicomViewDirections } from './dicom-registration.mjs';
 import { fitBmf24Geometry } from './screw-model.mjs';
+import { createMiniPillarSpec, validateMiniPillarSpec } from './mini-pillar.mjs';
+import { summarizeSurfaceFit } from './phase3-validation.mjs';
+import { createReviewExportManifest } from './phase4-export.mjs';
+import { summarizeMeshQuality } from './phase5-quality.mjs';
+import { verifyExportedStl } from './phase6-export-verification.mjs';
+import { buildReproducibilityRecord, createInputProvenance } from './phase7-reproducibility.mjs';
+import { measureGingivaThickness, thicknessAvailabilityReason } from './gingiva-thickness.mjs';
+import { miniPillarVisualProfiles } from './mini-pillar-visual.mjs';
+import { compactScrewNumbers, compactMiniPillarNumbers, remapCurveEdits } from './component-numbering.mjs';
+import { DEFAULT_BONE_SUPPORT } from './bone-support.mjs';
 
 const $=s=>document.querySelector(s);
 const viewport=$('#viewport'), scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(35,1,.1,4000);
 const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.localClippingEnabled=true; viewport.append(renderer.domElement);
+const metalEnvironmentGenerator=new THREE.PMREMGenerator(renderer);
+const metalEnvironmentScene=new RoomEnvironment();
+const metalEnvironment=metalEnvironmentGenerator.fromScene(metalEnvironmentScene).texture;
+metalEnvironmentScene.dispose();metalEnvironmentGenerator.dispose();
+const microPixels=new Uint8Array(64*64*4);
+for(let i=0;i<64*64;i++){
+  const noise=((i*1103515245+12345)>>>16)&31;
+  microPixels.set([220+noise,220+noise,220+noise,255],i*4);
+}
+const metalMicrotexture=new THREE.DataTexture(microPixels,64,64,THREE.RGBAFormat);
+metalMicrotexture.wrapS=metalMicrotexture.wrapT=THREE.RepeatWrapping;
+metalMicrotexture.repeat.set(5,3);metalMicrotexture.needsUpdate=true;
 scene.add(new THREE.HemisphereLight(0xffffff,0x8b9696,2));
 for(const [x,y,z,power] of [[80,150,100,2.5],[-100,40,-60,1.5]]){const l=new THREE.DirectionalLight(0xffffff,power);l.position.set(x,y,z);scene.add(l);}
 // TrackballControls keeps the full-sphere gesture available. OrbitControls
@@ -40,10 +64,14 @@ const transform=new TransformControls(camera,renderer.domElement);transform.setS
 transform.addEventListener('dragging-changed',e=>{orbit.noRotate=e.value;orbit.noPan=e.value;orbit.noZoom=e.value;});transform.addEventListener('objectChange',()=>{if(transform.object===platePivot){platePlacement.copy(platePivot.position).sub(plateGeometryCenter);syncPlateControls();markPlacementDirty();}else {if(transform.object===selected){delete selected.userData.normalOverride;syncPinBase(selected);}syncFields();}});
 installCtrlPan({element:renderer.domElement,camera,controls:orbit,transform});
 const anatomy=new THREE.Group(), upper=new THREE.Group(), lower=new THREE.Group();
+const miniPillarMarkers={upper:new THREE.Group(),lower:new THREE.Group()};
+miniPillarMarkers.upper.name='upper-mini-pillars';miniPillarMarkers.lower.name='lower-mini-pillars';
+upper.add(miniPillarMarkers.upper);lower.add(miniPillarMarkers.lower);
 const upperToothLabels=new THREE.Group(), lowerToothLabels=new THREE.Group();
 upperToothLabels.name='upper-tooth-labels';lowerToothLabels.name='lower-tooth-labels';
 upper.add(upperToothLabels);lower.add(lowerToothLabels);scene.add(anatomy);anatomy.add(upper,lower);
 let surfaces=[], pins=[], selected=null, tool='select', serial=0, epoch=0, loadId=0, articulated=true, unitsConfirmed=true, scanAudit=null, currentSTLProject=null, currentSTLLayers=[];
+let miniPillars=[],selectedMiniPillar=null,miniPillarSerial=0;
 let importedSTLLayers=[];
 let viewBasis={front:[0,0,1],top:[0,1,0],side:[1,0,0]};
 let surfaceReferenceByJaw={upper:null,lower:null},surfaceRevision=0;
@@ -282,7 +310,7 @@ function disposeObject(o){o.traverse(n=>{n.geometry?.dispose();for(const materia
 const clipPlane=new THREE.Plane(new THREE.Vector3(0,0,-1),0);
 let distanceMapActive=true, wizardStep=1;
 function applyClippingPlanes(){const enabled=Boolean($('#crossSectionToggle')?.checked);const axis=$('#crossSectionAxis')?.value||'z';const offset=Number($('#crossSectionRange')?.value)||0;clipPlane.normal.set(axis==='x'?-1:0,axis==='y'?-1:0,axis==='z'?-1:0);clipPlane.constant=offset;const planes=enabled?[clipPlane]:[];for(const m of surfaces){m.material.clippingPlanes=planes;m.material.needsUpdate=true;}if(plate){plate.material.clippingPlanes=planes;plate.material.needsUpdate=true;}if($('#crossSectionValue'))$('#crossSectionValue').textContent=offset.toFixed(1).replace('.',',')+' mm';if($('#crossSectionBar'))$('#crossSectionBar').hidden=!enabled;if($('#pillCrossSection')){$('#pillCrossSection').classList.toggle('active',enabled);$('#pillCrossSection').setAttribute('aria-pressed',String(enabled));}}
-function clear({preserveDicom=false}={}){if(!preserveDicom)window.protese3D?.unmountDicomLayer();currentSTLProject=null;endSurfaceDrag(true);transform.detach();selected=null;removePlate();platePlacement.set(0,0,0);syncPlateControls();if($('#cancelBuild').disabled===false)cancelCalculation();buildId++;clearTimeout(buildTimer);$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;$('#buildPlate').textContent='Gerar prévia';$('#footerState').textContent='Adicione pinos ou use o exemplo para começar.';$('#footerState').className='footer-state';$('#plateStatus').textContent='Nenhuma estrutura gerada.';$('#buildGuidance').textContent='A prévia aparece após posicionar pelo menos dois pinos na mesma arcada.';$('#buildGuidance').className='help';$('#buildGuidance').setAttribute('role','status');$('#sizeHint').textContent='As medidas são aplicadas automaticamente quando existe uma prévia.';$('#sizeHint').className='size-hint';for(const [id,value] of Object.entries({plateWidth:4,plateThickness:1.5,plateHole:3,plateOffset:0,supportHeight:4,washerOuter:5,washerHeight:.8,meshTolerance:.02,plateJaw:'lower'}))$('#'+id).value=value;syncDimensionControls();showInspectorTab('structure');$('#isolatePlate').checked=false;$('#showPins').checked=true;$('#showPinNumbers').checked=true;$('#showToothNames').checked=false;$('#anatomyOpacity').value=100;if($('#pillTransparency')){$('#pillTransparency').classList.remove('active');$('#pillTransparency').setAttribute('aria-pressed','false');}if($('#crossSectionToggle'))$('#crossSectionToggle').checked=false;if($('#distanceMapToggle'))$('#distanceMapToggle').checked=true;if($('#pillDistanceMap')){$('#pillDistanceMap').classList.add('active');$('#pillDistanceMap').setAttribute('aria-pressed','true');}distanceMapActive=true;applyClippingPlanes();for(const id of ['upperToggle','lowerToggle','bonesToggle'])$('#'+id).checked=true;for(const group of [upper,lower]){for(const child of [...group.children]){if(child===upperToothLabels||child===lowerToothLabels)continue;disposeObject(child);group.remove(child);}group.visible=true;group.position.set(0,0,0);group.rotation.set(0,0,0);group.scale.set(1,1,1);}for(const group of [upperToothLabels,lowerToothLabels]){for(const child of [...group.children]){disposeObject(child);group.remove(child);}group.visible=true;}surfaces=[];surfaceReferenceByJaw={upper:null,lower:null};surfaceRevision++;localReliefMm=0;pins=[];serial=0;undoStates=[];undoIndex=-1;historyButtons();$('#jawOpening').value=0;$('#jawValue').textContent='0°';refreshList();syncFields();}
+function clear({preserveDicom=false}={}){if(!preserveDicom)window.protese3D?.unmountDicomLayer();currentSTLProject=null;endSurfaceDrag(true);transform.detach();selected=null;selectedMiniPillar=null;miniPillars=[];miniPillarSerial=0;removePlate();platePlacement.set(0,0,0);syncPlateControls();if($('#cancelBuild').disabled===false)cancelCalculation();buildId++;clearTimeout(buildTimer);$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;$('#buildPlate').textContent='Gerar prévia';$('#footerState').textContent='Adicione pinos ou use o exemplo para começar.';$('#footerState').className='footer-state';$('#plateStatus').textContent='Nenhuma estrutura gerada.';$('#buildGuidance').textContent='A prévia aparece após posicionar pelo menos dois pinos na mesma arcada.';$('#buildGuidance').className='help';$('#buildGuidance').setAttribute('role','status');$('#sizeHint').textContent='As medidas são aplicadas automaticamente quando existe uma prévia.';$('#sizeHint').className='size-hint';for(const [id,value] of Object.entries({plateWidth:4,plateThickness:1.5,plateHole:3,plateOffset:0,supportHeight:4,washerOuter:5,washerHeight:.8,boneSupportEnabled:true,boneSupportClearance:DEFAULT_BONE_SUPPORT.clearanceMm,meshTolerance:.02,plateJaw:'lower'}))$('#'+id).type==='checkbox'?$('#'+id).checked=value:$('#'+id).value=value;syncDimensionControls();showInspectorTab('structure');$('#isolatePlate').checked=false;$('#showPins').checked=true;$('#showPinNumbers').checked=true;$('#showToothNames').checked=false;$('#anatomyOpacity').value=100;if($('#pillTransparency')){$('#pillTransparency').classList.remove('active');$('#pillTransparency').setAttribute('aria-pressed','false');}if($('#crossSectionToggle'))$('#crossSectionToggle').checked=false;if($('#distanceMapToggle'))$('#distanceMapToggle').checked=true;if($('#pillDistanceMap')){$('#pillDistanceMap').classList.add('active');$('#pillDistanceMap').setAttribute('aria-pressed','true');}distanceMapActive=true;applyClippingPlanes();for(const id of ['upperToggle','lowerToggle','bonesToggle'])$('#'+id).checked=true;for(const group of [upper,lower]){for(const child of [...group.children]){if(child===upperToothLabels||child===lowerToothLabels||child===miniPillarMarkers.upper||child===miniPillarMarkers.lower)continue;disposeObject(child);group.remove(child);}group.visible=true;group.position.set(0,0,0);group.rotation.set(0,0,0);group.scale.set(1,1,1);}for(const group of [upperToothLabels,lowerToothLabels]){for(const child of [...group.children]){disposeObject(child);group.remove(child);}group.visible=true;}refreshMiniPillarMarkers();surfaces=[];surfaceReferenceByJaw={upper:null,lower:null};surfaceRevision++;localReliefMm=0;pins=[];serial=0;undoStates=[];undoIndex=-1;historyButtons();$('#jawOpening').value=0;$('#jawValue').textContent='0°';refreshList();syncFields();}
 function fit(){if(dicomLayer){fitDicomLayer(dicomLayer);return;}anatomy.updateMatrixWorld(true);const b=new THREE.Box3();if(plate&&$('#isolatePlate')?.checked)b.expandByObject(plate);else surfaces.filter(visibleSurface).forEach(m=>b.expandByObject(m));if(b.isEmpty())return;const c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3());const d=Math.max(s.x,s.y,s.z)*1.8;orbit.target.copy(c);camera.position.copy(c).add(new THREE.Vector3(d*.35,d*.5,d));orbit.minDistance=5;orbit.maxDistance=d*8;camera.far=d*20;camera.updateProjectionMatrix();orbit.update();}
 let dicomLayer=null,dicomCameraState=null;
 function fitDicomLayer(layer){
@@ -346,9 +374,9 @@ function getIntraoralWorldMatrix(){scene.updateMatrixWorld(true);return getIntra
 function hasIntraoralScan(){return surfaces.length>0&&!articulated;}
 function getIntraoralLayerObjects(){
   if(!hasIntraoralScan())return [];
-  if(currentSTLLayers.length)return currentSTLLayers.map((entry,index)=>({id:entry.mesh.userData.layerId||`layer-${index+1}`,name:entry.file.name,object:entry.mesh}));
+  if(currentSTLLayers.length)return currentSTLLayers.map((entry,index)=>({id:entry.mesh.userData.layerId||`layer-${index+1}`,name:entry.file.name,role:entry.role,visible:entry.visible,object:entry.mesh}));
   const mesh=surfaces[0];
-  return mesh?[{id:'stl-single',name:currentSTLProject?.name||mesh.name||'STL intraoral',object:mesh}]:[];
+  return mesh?[{id:'stl-single',name:currentSTLProject?.name||mesh.name||'STL intraoral',role:mesh.userData?.layerRole||null,visible:mesh.visible,object:mesh}]:[];
 }
 function getIntraoralFileNames(){return getIntraoralLayerObjects().map(entry=>entry.name);}
 function setGingivaLayerVisible(visible){
@@ -441,6 +469,23 @@ function syncConnectorPreview(pin){
   const connector=pin.children.find(child=>child.userData.prostheticConnectorPreview);
   if(connector)connector.position.y=expectedScrewSeatOffset(pin,false)-.18;
 }
+function miniPillarSpecFor(connector){
+  if(!connector)return null;
+  const spec=createMiniPillarSpec(connector.miniPillar||connector);
+  connector.miniPillar=spec;
+  return spec;
+}
+function syncMiniPillarSpecStatus(spec){
+  const status=$('#connectorSpecStatus');
+  if(!status)return;
+  const result=validateMiniPillarSpec(spec);
+  status.className='help'+(result.warnings.length||result.errors.length?' warning-note':'');
+  status.textContent=result.errors.length
+    ? `Aviso técnico (a prévia continuará): ${result.errors[0]}`
+    : result.warnings.length
+      ? `Pendente: ${result.warnings[0]}`
+      : 'Dimensões confirmadas no desenho técnico.';
+}
 function prostheticCupProfile(baseDiameter,topDiameter,height){
   const rb=baseDiameter/2,rt=topDiameter/2,h=height+.18,wall=Math.min(.8,rt*.32,rb*.32),floor=Math.min(.8,h*.28);
   const rim=Math.min(.28,h*.12,(rt-wall)*.32),bottomRound=Math.min(.3,h*.12,rb*.25),innerBottom=Math.max(.12,rb-wall),innerRound=Math.min(.24,(h-floor)*.16,innerBottom*.35);
@@ -450,6 +495,80 @@ function prostheticCupProfile(baseDiameter,topDiameter,height){
   profile.push(new THREE.Vector2(innerTop+rim,h));arc(innerTop+rim,h-rim,rim,Math.PI/2,Math.PI);
   profile.push(new THREE.Vector2(innerBottom,floor+innerRound));arc(innerBottom-innerRound,floor+innerRound,innerRound,0,-Math.PI/2);profile.push(new THREE.Vector2(0,floor));
   return profile;
+}
+function refreshMiniPillarMarkers(){
+  for(const [jaw,group] of Object.entries(miniPillarMarkers)){
+    if(group.children.includes(transform.object))transform.detach();
+    for(const child of [...group.children]){group.remove(child);disposeObject(child);}
+    group.position.set(0,0,0);
+    for(const pillar of miniPillars.filter(item=>item.jaw===jaw)){
+      const normalArray=pillar.normal||pillar.previewNormal;
+      if(!Array.isArray(pillar.position||pillar.previewPosition)||!Array.isArray(normalArray))continue;
+      const marker=new THREE.Group();marker.userData.miniPillarId=pillar.id;
+      // Keep the selected pillar in its editable anatomy pose.  A generated
+      // seat is useful for review, but it is not a stable transform target:
+      // moving/rotating from that seat would apply the plate offset twice.
+      const built=Boolean(plate&&pillar!==selectedMiniPillar&&plateSignature===signature()&&buildReport?.miniPillars?.some(item=>item.id===pillar.id));
+      const normal=new THREE.Vector3(...normalArray).normalize();
+      const anchor=pillar.position||pillar.previewPosition;
+      const washerRise=Math.max(0,(Number($('#washerHeight').value)||0)-Math.min(.6,(Number($('#washerHeight').value)||0)*.75));
+      const top=Array.isArray(pillar.position)?new THREE.Vector3(...anchor).addScaledVector(normal,(Number($('#plateOffset').value)||0)+(Number($('#plateThickness').value)||1.5)+washerRise):new THREE.Vector3(...anchor);
+      marker.position.copy(built&&pillar.previewPosition?new THREE.Vector3(...pillar.previewPosition):top);
+      marker.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),normal);
+      const titanium=new THREE.MeshPhysicalMaterial({color:0xc7d1df,metalness:.9,roughness:.18,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.45,clearcoat:.18});
+      const brightTitanium=new THREE.MeshPhysicalMaterial({color:0xe0e8f2,metalness:.88,roughness:.14,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.7,clearcoat:.2});
+      const cupMaterial=new THREE.MeshPhysicalMaterial({color:0xc5cedb,metalness:.85,roughness:.19,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.4,side:THREE.DoubleSide});
+      const visual=miniPillarVisualProfiles(pillar);
+      const lathe=profile=>new THREE.LatheGeometry(profile.map(([radius,y])=>new THREE.Vector2(radius,y)),64);
+      const shaft=new THREE.Mesh(lathe(visual.body),titanium);shaft.userData.miniPillarId=pillar.id;marker.add(shaft);
+      const cone=new THREE.Mesh(lathe(visual.crown),brightTitanium);cone.userData.miniPillarId=pillar.id;marker.add(cone);
+      const cupHeight=Math.min(1.1,Math.max(.65,pillar.height*.28));
+      if(!built){const cup=new THREE.Mesh(new THREE.LatheGeometry(prostheticCupProfile(pillar.baseDiameter,pillar.topDiameter,cupHeight),64),cupMaterial);cup.position.y=-.27;cup.userData.miniPillarId=pillar.id;marker.add(cup);}
+      const canvas=document.createElement('canvas');canvas.width=192;canvas.height=96;
+      const ctx=canvas.getContext('2d');ctx.fillStyle=pillar===selectedMiniPillar?'#f1a070':'#d6e0e9';ctx.beginPath();ctx.roundRect(5,5,182,86,42);ctx.fill();
+      ctx.strokeStyle='#31465b';ctx.lineWidth=5;ctx.stroke();ctx.fillStyle='#172b44';ctx.font='700 40px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(`MP ${pillar.id}`,96,51);
+      const label=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthTest:false,depthWrite:false}));
+      label.position.y=pillar.height+1.05;label.scale.set(2.2,1.1,1);label.renderOrder=37;label.userData.miniPillarId=pillar.id;marker.add(label);
+      group.add(marker);
+    }
+  }
+}
+function refreshMiniPillarList(){
+  const list=$('#miniPillarList');if(!list)return;list.replaceChildren();
+  if(!miniPillars.length){list.textContent='Nenhum mini pilar posicionado.';}
+  for(const pillar of miniPillars){const button=document.createElement('button');button.type='button';button.className='pin-row'+(pillar===selectedMiniPillar?' selected':'');button.textContent=`Mini pilar ${pillar.id} · ${pillar.jaw==='lower'?'inferior':'superior'} · ${pillar.height.toFixed(1).replace('.',',')} mm`;button.onclick=()=>selectMiniPillar(pillar);list.append(button);}
+  const fields=$('#miniPillarFields');fields.hidden=!selectedMiniPillar;
+  if(selectedMiniPillar){$('#miniPillarSelection').textContent=`Mini pilar ${selectedMiniPillar.id}`;$('#miniPillarHeight').value=selectedMiniPillar.height;$('#miniPillarBase').value=selectedMiniPillar.baseDiameter;$('#miniPillarTop').value=selectedMiniPillar.topDiameter;}
+}
+ function miniPillarMarkerFor(pillar=selectedMiniPillar){return pillar?miniPillarMarkers[pillar.jaw].children.find(item=>item.userData.miniPillarId===pillar.id):null;}
+ function prepareMiniPillarEditing(){if(!selectedMiniPillar)return;selectedMiniPillar.previewPosition=null;selectedMiniPillar.previewNormal=null;refreshMiniPillarMarkers();}
+ function selectMiniPillar(pillar){selectPin(null);selectedMiniPillar=pillar;refreshMiniPillarList();refreshMiniPillarMarkers();if(['miniPillarRotate','rotate'].includes(tool)){const marker=miniPillarMarkerFor(pillar);if(marker){transform.setMode('rotate');transform.attach(marker);}}showInspectorTab('pins');}
+function markMiniPillarsPending(){
+  if(plate)removePlate();
+  if(platePlacement.lengthSq()>0){platePlacement.set(0,0,0);syncPlateControls();}
+  if(buildReport)delete buildReport.export;
+  for(const id of ['exportPlate','exportStudyPlate','exportReport','exportProtocol','exportReviewPackage'])if($('#'+id))$('#'+id).disabled=true;
+  $('#buildPlate').textContent='Gerar estrutura';$('#plateStatus').textContent=miniPillars.length?'Mini pilares posicionados na anatomia. Gere a estrutura seguindo esses pontos.':'Mini pilar excluído. Gere a estrutura novamente para atualizar os encaixes.';
+  $('#footerState').textContent=miniPillars.length?'Mini pilares pendentes de geração':'Estrutura pendente de nova geração';$('#footerState').classList.add('warning');
+  if($('#surfaceFitStatus')){$('#surfaceFitStatus').textContent=miniPillars.length?'Gere a estrutura depois de posicionar os mini pilares.':'Gere a estrutura para atualizar os encaixes após a exclusão.';$('#surfaceFitStatus').className='geometry-status warning';}
+  refreshMiniPillarMarkers();refreshMiniPillarList();checkpoint();
+}
+function placeMiniPillar(hit,ray){
+  const jaw=hit.object.userData.jaw;
+  const jawGroup=jaw==='upper'?upper:lower;
+  const position=jawGroup.worldToLocal(hit.point.clone());
+  const worldNormal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
+  if(worldNormal.dot(ray.ray.direction)>0)worldNormal.negate();
+  const normal=worldNormal.transformDirection(jawGroup.matrixWorld.clone().invert()).normalize();
+  const location={position:position.toArray(),normal:normal.toArray()};
+  if(tool==='miniPillarMove'&&selectedMiniPillar?.jaw!==jaw){toast('Reposicione o mini pilar na mesma arcada.');return;}
+  const target=new THREE.Vector3(...location.position);
+  if(miniPillars.some(item=>item.jaw===jaw&&item!==selectedMiniPillar&&item.position&&target.distanceTo(new THREE.Vector3(...item.position))<.3)){toast('Já existe um mini pilar neste ponto.');return;}
+  if(pins.some(pin=>pin.userData.jaw===jaw&&target.distanceTo(pin.position)<.3)){toast('Já existe um parafuso neste ponto.');return;}
+  if(tool==='miniPillarMove'&&selectedMiniPillar){Object.assign(selectedMiniPillar,location,{previewPosition:null,previewNormal:null});markMiniPillarsPending();setTool('select');toast('Mini pilar reposicionado. Gere a estrutura quando terminar.');return;}
+  if(miniPillars.filter(item=>item.jaw===jaw).length>=12){toast('Limite de 12 mini pilares por arcada.');return;}
+  const pillar={id:++miniPillarSerial,jaw,...location,height:3,baseDiameter:4.8,topDiameter:4,previewPosition:null,previewNormal:null};
+  miniPillars.push(pillar);selectMiniPillar(pillar);markMiniPillarsPending();setTool('miniPillar');toast(`Mini pilar ${pillar.id} marcado na anatomia. Clique em outro local para adicionar mais.`);
 }
 function pinGeometry(pin){
   for(const child of [...pin.children]){disposeObject(child);pin.remove(child);}
@@ -472,9 +591,18 @@ function pinGeometry(pin){
   });
   const connector=pin.userData.prostheticConnector;
   if(connector){
+    const spec=miniPillarSpecFor(connector);
     const profile=prostheticCupProfile(connector.baseDiameter,connector.topDiameter,connector.height);
     const geometry=new THREE.LatheGeometry(profile,64);geometry.computeVertexNormals();
-    const component=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:0x78a891,metalness:.08,roughness:.48,side:THREE.DoubleSide}));component.userData.prostheticConnectorPreview=true;pin.add(component);syncConnectorPreview(pin);
+    const material=new THREE.MeshPhysicalMaterial({color:0x4d9b86,metalness:.62,roughness:.24,clearcoat:.42,clearcoatRoughness:.16,side:THREE.DoubleSide});
+    const component=new THREE.Mesh(geometry,material);component.userData.miniPillarSurface=true;
+    const preview=new THREE.Group();preview.userData.prostheticConnectorPreview=true;preview.userData.miniPillarSpec=spec;preview.userData.renderedMiniPillar=true;preview.add(component);
+    // Contrasting rim: the hollow mini-pillar remains unambiguous in 3D
+    // without changing any parametric dimension used by the generated part.
+    const rimRadius=Math.max(.08,Number(connector.topDiameter)/2-.12);
+    const rim=new THREE.Mesh(new THREE.TorusGeometry(rimRadius,.1,16,64),material.clone());
+    rim.rotation.x=Math.PI/2;rim.position.y=Number(connector.height)+.18;rim.userData.miniPillarRim=true;preview.add(rim);
+    pin.add(preview);syncConnectorPreview(pin);
   }
   syncScrewPreview(pin);
   const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const context=canvas.getContext('2d');context.fillStyle='#853b24';context.beginPath();context.arc(64,64,55,0,Math.PI*2);context.fill();context.fillStyle='white';context.font='bold 64px sans-serif';context.textAlign='center';context.textBaseline='middle';context.fillText(String(pin.userData.number),64,68);const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(canvas),depthTest:false}));sprite.scale.set(5,5,1);sprite.position.y=5;sprite.userData.pinNumberLabel=true;sprite.visible=$('#showPinNumbers')?.checked??true;pin.add(sprite);
@@ -506,24 +634,60 @@ function notifyPinSelection(){
  const tip=entry.clone().addScaledVector(axis,Number(selected.userData.length)||12);
  window.dispatchEvent(new CustomEvent('exo3d-pin-selection',{detail:{number:selected.userData.number,entry:entry.toArray(),tip:tip.toArray()}}));
 }
-function selectPin(p){if(tool==='plateMove')setTool('select');selected=p;transform.detach();if(p&&['move','rotate'].includes(tool)){transform.setMode(tool==='move'?'translate':'rotate');transform.attach(p);}highlight();refreshList();syncFields();if(!p)notifyPinSelection();}
+function selectPin(p){if(tool==='plateMove')setTool('select');selected=p;selectedMiniPillar=null;transform.detach();if(p&&['move','rotate'].includes(tool)){transform.setMode(tool==='move'?'translate':'rotate');transform.attach(p);}highlight();refreshList();refreshMiniPillarList();syncFields();if(!p)notifyPinSelection();}
 function updatePointCount(){const el=$('#pointCount');if(!el)return;const jaw=$('#plateJaw')?.value||'lower';const count=pins.filter(p=>p.userData.jaw===jaw).length;el.textContent='Pontos na arcada '+(jaw==='lower'?'inferior':'superior')+': '+count+' (mínimo 2). Percurso: '+pins.filter(p=>p.userData.jaw===jaw).map(p=>p.userData.number).join(' → ');el.classList.toggle('warning',count<2);syncJawControls();syncCurveControls();}
 function refreshList(){const list=$('#pinList');list.replaceChildren();if(!pins.length){list.textContent='Nenhum parafuso ainda. Clique em “Inserir pino na arcada” e escolha uma posição no modelo.';updatePointCount();return;}for(const p of pins){const b=document.createElement('button');b.className='pin-row'+(p===selected?' selected':'');const catalog=screwCatalogEntry(p);const spec=catalog?`${catalog.code} · H${catalog.length} mm`:`Ø${String(p.userData.diameter||2.4).replace('.',',')} × ${p.userData.length} mm`;b.textContent='Etapa '+(pins.filter(q=>q.userData.jaw===p.userData.jaw).indexOf(p)+1)+' · Parafuso '+p.userData.number+' · '+spec+(p.userData.prostheticConnector?' · Fixador do mini pilar':'');b.onclick=()=>{setTool('select');selectPin(p);};list.append(b);}updatePointCount();}
 function syncFields(){
   const pin=selected;$('#selectionTitle').textContent=pin?'Parafuso '+pin.userData.number+' · '+screwDisplayLabel(pin)+(pin.userData.prostheticConnector?' · Fixador do mini pilar':''):'Selecione um pino';
   for(const element of document.querySelectorAll('[data-coordinate], [data-rotation], [data-nudge-pin], [data-nudge-rot], #lengthInput, #diameterInput, #screwPreset, #heightInput, #heightRange, #heightDown, #heightUp, #removePin, #repositionPin'))element.disabled=!pin;
+  for(const element of document.querySelectorAll('#connectorOuterDimension, #connectorOuterReference, #connectorCentralBore, #connectorWallThickness'))element.disabled=!pin?.userData.prostheticConnector;
   $('#toggleConnector').disabled=!pin;
   const connector=pin?.userData.prostheticConnector||null;
-  $('#toggleConnector').textContent=connector?'Remover Fixador do mini pilar':'Adicionar Fixador do mini pilar';
-  $('#connectorFields').hidden=!connector;$('#connectorFitNote').hidden=!connector;
+  $('#toggleConnector').hidden=!connector;$('#legacyConnectorHelp').hidden=!connector;
+  $('#toggleConnector').textContent='Remover fixador antigo deste parafuso';
+  $('#connectorFields').hidden=!connector;$('#connectorFitNote').hidden=!connector;if($('#connectorSpecStatus'))$('#connectorSpecStatus').hidden=!connector;
   for(const [id,key] of [['connectorHeight','height'],['connectorBaseDiameter','baseDiameter'],['connectorTopDiameter','topDiameter']]){const field=$('#'+id);field.disabled=!connector;if(connector)field.value=connector[key];}
+  const spec=connector?miniPillarSpecFor(connector):null;
+  if(spec){
+    $('#connectorOuterDimension').value=spec.outerDimensionMm;
+    $('#connectorOuterReference').value=spec.outerDimensionReference;
+    $('#connectorCentralBore').value=spec.centralBoreMm;
+    $('#connectorWallThickness').value=spec.wallThicknessMm;
+    syncMiniPillarSpecStatus(spec);
+  }else if($('#connectorSpecStatus')){
+    $('#connectorSpecStatus').textContent='As medidas dimensionais aparecem quando o mini pilar é adicionado.';
+    $('#connectorSpecStatus').className='help';
+  }
   if(!pin){document.querySelectorAll('[data-coordinate], [data-rotation]').forEach(element=>element.value='');$('#heightInput').value='0';$('#heightRange').value='0';if($('#screwPreset'))$('#screwPreset').value='custom';return;}
   $('#lengthInput').value=pin.userData.length;$('#diameterInput').value=pin.userData.diameter||2.4;syncScrewPreset();const height=Number(pin.userData.heightOffset)||0;$('#heightInput').value=height.toFixed(1);$('#heightRange').value=height;
   for(const axis of ['x','y','z']){$('#pos'+axis).value=pin.position[axis].toFixed(6);$('#rot'+axis).value=THREE.MathUtils.radToDeg(pin.rotation[axis]).toFixed(4);}
   notifyPinSelection();
 }
 function revealSelected(){if(!selected)return;$('#isolatePlate').checked=false;$('#showPins').checked=true;selected.parent.visible=true;$('#'+(selected.userData.jaw==='lower'?'lowerToggle':'upperToggle')).checked=true;layers();}
-function setTool(t){if(t==='reposition'&&!selected){toast('Selecione um parafuso na lista ou no modelo.');return;}if(t==='plateMove'&&!plate){toast('Gere primeiro a estrutura.');return;}tool=t;orbit.enabled=true;transform.detach();if(selected&&['move','rotate','reposition'].includes(t))revealSelected();if(selected&&['move','rotate'].includes(t)){transform.setMode(t==='move'?'translate':'rotate');transform.attach(selected);}if(t==='plateMove'){const jaw=$('#plateJaw').value;$('#isolatePlate').checked=false;$('#'+(jaw==='lower'?'lowerToggle':'upperToggle')).checked=true;(jaw==='lower'?lower:upper).visible=true;transform.setMode('translate');transform.attach(platePivot);layers();}if(dicomLayer){transform.detach();transform.visible=false;}document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));$('#movePlate')?.classList.toggle('active',t==='plateMove');$('#viewportHint').textContent={select:'Clique em um parafuso para selecionar · arraste para girar em 360°',screw:'Clique na superfície para inserir um parafuso',move:'Arraste os eixos · ajuste fino nos campos X, Y, Z',rotate:'Arraste os arcos para inclinar o parafuso',reposition:'Clique ou arraste sobre a mesma arcada · Esc cancela',plateMove:'Arraste os eixos da estrutura · ajuste fino nos campos X, Y, Z'}[t];syncScrewInsertDock();}
+ function setTool(t){
+   const editingMiniPillar=Boolean(selectedMiniPillar&&!selected);
+   if(t==='reposition'&&!selected&&!selectedMiniPillar){toast('Selecione um parafuso ou mini pilar na lista ou no modelo.');return;}
+   if(['miniPillar','miniPillarMove'].includes(t)&&!planningSurfaces().length){toast('Importe ou mostre uma arcada para posicionar os mini pilares.');return;}
+   if(t==='plateMove'&&!plate){toast('Gere primeiro a estrutura.');return;}
+   if(t==='miniPillarRotate'&&!selectedMiniPillar){toast('Selecione um mini pilar no 3D ou na lista.');return;}
+   if(editingMiniPillar&&(t==='reposition'||t==='rotate'))prepareMiniPillarEditing();
+   tool=t;orbit.enabled=true;transform.detach();
+   if(selected&&['move','rotate','reposition'].includes(t))revealSelected();
+   if(selected&&['move','rotate'].includes(t)){transform.setMode(t==='move'?'translate':'rotate');transform.attach(selected);}
+   if(selectedMiniPillar&&!selected&&t==='rotate'){
+     const marker=miniPillarMarkerFor();
+     if(marker){transform.setMode('rotate');transform.attach(marker);}
+   }
+   if(t==='miniPillarRotate'&&selectedMiniPillar){const marker=miniPillarMarkerFor();if(marker){transform.setMode('rotate');transform.attach(marker);}}
+   if(t==='plateMove'){const jaw=$('#plateJaw').value;$('#isolatePlate').checked=false;$('#'+(jaw==='lower'?'lowerToggle':'upperToggle')).checked=true;(jaw==='lower'?lower:upper).visible=true;transform.setMode('translate');transform.attach(platePivot);layers();}
+   const miniTransformTool=Boolean(selectedMiniPillar&&!selected&&['rotate','miniPillarRotate'].includes(t));
+   if(dicomLayer&&!miniTransformTool&&t!=='miniPillarRotate'){transform.detach();transform.visible=false;}
+   else if(miniTransformTool||t==='miniPillarRotate')transform.visible=Boolean(transform.object);
+   document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));
+   $('#movePlate')?.classList.toggle('active',t==='plateMove');
+   $('#viewportHint').textContent={select:'Clique em um parafuso ou mini pilar para selecionar · arraste para girar em 360°',screw:'Clique na superfície para inserir um parafuso',miniPillar:'Clique na anatomia para posicionar um mini pilar · repita para adicionar outros',miniPillarMove:'Clique na nova posição do mini pilar na anatomia',miniPillarRotate:'Arraste os arcos para inclinar o mini pilar; a estrutura será recalculada depois',move:'Arraste os eixos · ajuste fino nos campos X, Y, Z',rotate:editingMiniPillar?'Arraste os arcos para inclinar o mini pilar':'Arraste os arcos para inclinar o parafuso',reposition:editingMiniPillar?'Clique ou arraste na anatomia para mover o mini pilar':'Clique ou arraste sobre a mesma arcada · Esc cancela',plateMove:'Arraste os eixos da estrutura · ajuste fino nos campos X, Y, Z'}[t];
+   syncScrewInsertDock();
+ }
 const setEditingTool=setTool;
 setTool=function(next){
   if(tool==='curvePick'&&curvePickStart&&next!=='curvePick')clearCurveMarkers();
@@ -542,11 +706,27 @@ function updateCurveMarkerHover(e){const targets=curveMarkers.children.filter(ch
 renderer.domElement.addEventListener('pointermove',updateCurveMarkerHover);
 renderer.domElement.addEventListener('pointerleave',()=>{for(const target of curveMarkers.children){const label=target.userData.curveHoverLabel;if(label)label.visible=false;}hideContactTooltip();renderer.domElement.style.cursor='';});
 function moveToSurface(e){if(!selected)return false;const ray=pointerRay(e),hit=ray.intersectObjects(planningSurfaces().filter(visibleSurface),false)[0];if(!hit||hit.object.userData.jaw!==selected.userData.jaw)return false;delete selected.userData.normalOverride;const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();if(normal.dot(ray.ray.direction)>0)normal.negate();const pose=surfacePose(selected.parent.matrixWorld,hit.point,normal);selected.userData.basePosition=pose.position.clone();if($('#alignSurface').checked)selected.quaternion.copy(pose.orientation);applyPinHeight(selected);syncFields();checkPlate();return true;}
-renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,transform:Boolean(transform.axis)};if(tool==='reposition'&&selected&&e.button===0){surfaceDrag={pin:selected,position:selected.position.clone(),quaternion:selected.quaternion.clone(),pointer:e.pointerId};orbit.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);moveToSurface(e);e.stopImmediatePropagation();}},true);
-renderer.domElement.addEventListener('pointermove',e=>{if(surfaceDrag&&e.pointerId===surfaceDrag.pointer){moveToSurface(e);e.stopImmediatePropagation();}},true);
-function endSurfaceDrag(cancel=false){if(!surfaceDrag)return;const d=surfaceDrag;if(cancel){d.pin.position.copy(d.position);d.pin.quaternion.copy(d.quaternion);}if(renderer.domElement.hasPointerCapture(d.pointer))renderer.domElement.releasePointerCapture(d.pointer);surfaceDrag=null;down=null;setTool('select');syncFields();if(!cancel){checkPlate();scheduleLiveBuild();}checkpoint();}
+function moveMiniPillarToSurface(e){
+  if(!selectedMiniPillar)return false;
+  const ray=pointerRay(e),hit=ray.intersectObjects(planningSurfaces().filter(visibleSurface),false)[0];
+  if(!hit||hit.object.userData.jaw!==selectedMiniPillar.jaw)return false;
+  const jawGroup=selectedMiniPillar.jaw==='lower'?lower:upper;
+  const worldNormal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
+  if(worldNormal.dot(ray.ray.direction)>0)worldNormal.negate();
+  const normal=worldNormal.transformDirection(jawGroup.matrixWorld.clone().invert()).normalize();
+  const position=jawGroup.worldToLocal(hit.point.clone());
+  const target=position.clone();
+  if(miniPillars.some(item=>item!==selectedMiniPillar&&item.jaw===selectedMiniPillar.jaw&&Array.isArray(item.position)&&target.distanceTo(new THREE.Vector3(...item.position))<.3))return false;
+  if(pins.some(pin=>pin.userData.jaw===selectedMiniPillar.jaw&&target.distanceTo(pin.position)<.3))return false;
+  Object.assign(selectedMiniPillar,{position:position.toArray(),normal:normal.toArray(),previewPosition:null,previewNormal:null});
+  refreshMiniPillarMarkers();
+  return true;
+}
+renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,transform:Boolean(transform.axis)};if(tool==='reposition'&&e.button===0&&(selected||selectedMiniPillar)){if(selected){surfaceDrag={pin:selected,position:selected.position.clone(),quaternion:selected.quaternion.clone(),pointer:e.pointerId};moveToSurface(e);}else{surfaceDrag={miniPillar:selectedMiniPillar,state:{...selectedMiniPillar,position:[...selectedMiniPillar.position],normal:[...selectedMiniPillar.normal]},pointer:e.pointerId};moveMiniPillarToSurface(e);}orbit.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);e.stopImmediatePropagation();}},true);
+renderer.domElement.addEventListener('pointermove',e=>{if(surfaceDrag&&e.pointerId===surfaceDrag.pointer){if(surfaceDrag.miniPillar)moveMiniPillarToSurface(e);else moveToSurface(e);e.stopImmediatePropagation();}},true);
+function endSurfaceDrag(cancel=false){if(!surfaceDrag)return;const d=surfaceDrag;if(cancel){if(d.miniPillar)Object.assign(d.miniPillar,d.state);else{d.pin.position.copy(d.position);d.pin.quaternion.copy(d.quaternion);}}if(renderer.domElement.hasPointerCapture(d.pointer))renderer.domElement.releasePointerCapture(d.pointer);surfaceDrag=null;down=null;setTool('select');syncFields();if(!cancel){if(d.miniPillar){markMiniPillarsPending();toast(`Mini pilar ${d.miniPillar.id} reposicionado. Gere a estrutura quando terminar.`);}else{checkPlate();scheduleLiveBuild();}}refreshMiniPillarMarkers();checkpoint();}
 renderer.domElement.addEventListener('pointercancel',()=>endSurfaceDrag(true),true);
-renderer.domElement.addEventListener('pointerup',e=>{if(surfaceDrag){moveToSurface(e);endSurfaceDrag();e.stopImmediatePropagation();return;}if(!down||down.transform||transform.dragging||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5||e.button!==0)return;const ray=pointerRay(e);down=null;if(tool==='plateMove')return;
+ renderer.domElement.addEventListener('pointerup',e=>{if(surfaceDrag){if(surfaceDrag.miniPillar)moveMiniPillarToSurface(e);else moveToSurface(e);endSurfaceDrag();e.stopImmediatePropagation();return;}if(!down||down.transform||transform.dragging||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5||e.button!==0)return;const ray=pointerRay(e);down=null;if(tool==='plateMove')return;
  if(tool==='curvePick'){
    const hit=plate&&visibleSurface(plate)?ray.intersectObject(plate,false)[0]:null;
    if(!hit){toast('Clique diretamente na superfície da estrutura.');return;}
@@ -574,20 +754,56 @@ renderer.domElement.addEventListener('pointerup',e=>{if(surfaceDrag){moveToSurfa
    return;
  }
  if(tool==='ruler'){if(e.isPrimary)placeRulerPoint(ray);return;}
+ if(tool==='miniPillar'||tool==='miniPillarMove'){const hit=ray.intersectObjects(planningSurfaces().filter(visibleSurface),false)[0];if(hit)placeMiniPillar(hit,ray);else toast('Clique na anatomia para posicionar o mini pilar.');return;}
  if(tool==='screw'){const hit=ray.intersectObjects(planningSurfaces().filter(visibleSurface),false)[0];if(hit){addPin(hit,ray);checkpoint();}return;}
+ const pillarHit=ray.intersectObjects(Object.values(miniPillarMarkers).filter(visibleSurface),true)[0];
+ if(pillarHit){let marker=pillarHit.object;while(marker&&!marker.userData.miniPillarId)marker=marker.parent;const pillar=miniPillars.find(item=>item.id===marker?.userData.miniPillarId);if(pillar){selectMiniPillar(pillar);return;}}
  const hit=ray.intersectObjects(pins.filter(visibleSurface),true)[0];if(hit){let p=hit.object;while(p&&!pins.includes(p))p=p.parent;selectPin(p);showInspectorTab('pins');} },true);
 function resize(){const r=viewport.getBoundingClientRect();camera.aspect=r.width/r.height;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height,false);orbit.handleResize?.();}new ResizeObserver(resize).observe(viewport);
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('#jawOpening').oninput=e=>openJaw(e.target.value);$('#openJaw').onclick=()=>openJaw(28);$('#closeJaw').onclick=()=>openJaw(0);
 rulerButton.onclick=()=>setTool(tool==='ruler'?'select':'ruler');
 rulerClear.onclick=clearRuler;
-$('#removePin').onclick=()=>{if(!selected)return;const p=selected;transform.detach();p.parent.remove(p);pins=pins.filter(x=>x!==p);disposeObject(p);selectPin(null);scheduleLiveBuild();checkpoint();};$('#repositionPin').onclick=()=>setTool('reposition');
+$('#removePin').onclick=()=>{
+  if(!selected)return;
+  checkpoint();
+  const pin=selected,removedNumber=pin.userData.number,hadPreview=Boolean(plate||liveBuildRequested);
+  if(!$('#cancelBuild').disabled)cancelCalculation('Parafuso removido; atualizando a estrutura…');
+  transform.detach();pin.parent.remove(pin);pins=pins.filter(item=>item!==pin);disposeObject(pin);
+  if(plate){removePlate();refreshMiniPillarMarkers();}
+  const {changes,numberMap}=compactScrewNumbers(pins);
+  serial=pins.length;
+  curveEdits=remapCurveEdits(curveEdits,numberMap);
+  localReliefMm=0;localReliefSpan=null;
+  selectPin(null);
+  for(const changed of changes)pinGeometry(changed);
+  syncCurveControls();
+  const enoughPoints=pins.filter(item=>item.userData.jaw===$('#plateJaw').value).length>=2;
+  if(hadPreview&&enoughPoints)startBuild({live:true});
+  else checkPlate();
+  checkpoint();
+  toast(`Parafuso ${removedNumber} excluído. Os restantes foram renumerados.`);
+};$('#repositionPin').onclick=()=>setTool('reposition');
 $('#screwPreset').onchange=e=>applyScrewPreset(e.target.value);
+$('#repositionMiniPillar').onclick=()=>{if(selectedMiniPillar)setTool('miniPillarMove');};
+$('#rotateMiniPillar').onclick=()=>{if(selectedMiniPillar)setTool('miniPillarRotate');};
+$('#removeMiniPillar').onclick=()=>{
+  if(!selectedMiniPillar)return;
+  checkpoint();
+  const removedId=selectedMiniPillar.id;
+  if(!$('#cancelBuild').disabled)cancelCalculation('Mini pilar removido; gere a estrutura novamente.');
+  transform.detach();miniPillars=miniPillars.filter(item=>item!==selectedMiniPillar);selectedMiniPillar=null;
+  compactMiniPillarNumbers(miniPillars);miniPillarSerial=miniPillars.length;
+  markMiniPillarsPending();
+  toast(`Mini pilar ${removedId} excluído. Os restantes foram renumerados. Gere a estrutura novamente.`);
+};
+for(const [id,key] of [['miniPillarHeight','height'],['miniPillarBase','baseDiameter'],['miniPillarTop','topDiameter']])$('#'+id).addEventListener('change',event=>{const pillar=selectedMiniPillar,value=Number(event.target.value);if(!pillar||!Number.isFinite(value)||value<(key==='height'?.5:3.4)||value>(key==='height'?12:16)){refreshMiniPillarList();return;}pillar[key]=value;markMiniPillarsPending();});
 $('#lengthInput').oninput=e=>{const v=Number(e.target.value);if(selected&&Number.isFinite(v)&&v>=4&&v<=40){selected.userData.length=v;selected.userData.screwPreset='custom';selected.userData.screwCatalogCode=null;pinGeometry(selected);syncScrewPreset();refreshList();notifyPinSelection();}};$('#lengthInput').onblur=syncFields;
 $('#diameterInput').oninput=e=>{const v=Number(e.target.value);if(selected&&Number.isFinite(v)&&v>=1.2&&v<=5){selected.userData.diameter=v;selected.userData.screwPreset='custom';selected.userData.screwCatalogCode=null;pinGeometry(selected);syncScrewPreset();refreshList();}};$('#diameterInput').onblur=syncFields;
 function setPinHeight(value){if(!selected)return;const v=THREE.MathUtils.clamp(Number(value)||0,-10,10);selected.userData.heightOffset=v;applyPinHeight(selected);syncFields();checkPlate();scheduleLiveBuild();}
 $('#heightInput').oninput=e=>setPinHeight(e.target.value);$('#heightInput').onblur=syncFields;$('#heightRange').oninput=e=>setPinHeight(e.target.value);$('#heightDown').onclick=()=>setPinHeight((Number(selected?.userData.heightOffset)||0)-.1);$('#heightUp').onclick=()=>setPinHeight((Number(selected?.userData.heightOffset)||0)+.1);
-$('#toggleConnector').onclick=()=>{if(!selected)return;if(selected.userData.prostheticConnector)delete selected.userData.prostheticConnector;else{const hole=Number($('#plateHole').value)||3,base=Math.max(6,hole+1);selected.userData.prostheticConnector={height:3,baseDiameter:base,topDiameter:Math.min(base-.2,Math.max(5.4,hole+1))};}pinGeometry(selected);refreshList();syncFields();checkPlate();scheduleLiveBuild();checkpoint();toast(selected.userData.prostheticConnector?'Fixador do mini pilar adicionado ao pino selecionado.':'Fixador do mini pilar removido.');};
 for(const [id,key,min,max] of [['connectorHeight','height',.5,12],['connectorBaseDiameter','baseDiameter',3.4,16],['connectorTopDiameter','topDiameter',3.4,16]])$('#'+id).oninput=event=>{if(!selected?.userData.prostheticConnector)return;const value=Number(event.target.value),hole=Number($('#plateHole').value)||3;if(event.target.value===''||!Number.isFinite(value)||value<min||value>max||((key==='baseDiameter'||key==='topDiameter')&&value<hole+.4))return;selected.userData.prostheticConnector[key]=value;pinGeometry(selected);syncFields();checkPlate();scheduleLiveBuild();};
+$('#toggleConnector').onclick=()=>{if(!selected)return;if(selected.userData.prostheticConnector)delete selected.userData.prostheticConnector;else{const hole=Number($('#plateHole').value)||3,base=Math.max(6,hole+1);selected.userData.prostheticConnector={height:3,baseDiameter:base,topDiameter:Math.min(base-.2,Math.max(5.4,hole+1)),miniPillar:createMiniPillarSpec()};}pinGeometry(selected);refreshList();syncFields();checkPlate();scheduleLiveBuild();checkpoint();toast(selected.userData.prostheticConnector?'Fixador do mini pilar adicionado ao pino selecionado.':'Fixador do mini pilar removido.');};
+for(const [id,key] of [['connectorOuterDimension','outerDimensionMm'],['connectorOuterReference','outerDimensionReference'],['connectorCentralBore','centralBoreMm'],['connectorWallThickness','wallThicknessMm']])$('#'+id).oninput=event=>{const connector=selected?.userData.prostheticConnector;if(!connector)return;const spec=miniPillarSpecFor(connector);const value=id==='connectorOuterReference'?event.target.value:Number(event.target.value);if(id!=='connectorOuterReference'&&(event.target.value===''||!Number.isFinite(value)))return;connector.miniPillar=createMiniPillarSpec({...spec,[key]:value});syncMiniPillarSpecStatus(connector.miniPillar);checkpoint();};
 function setAnatomyOpacity(value){const pct=THREE.MathUtils.clamp(Number(value)||100,15,100);$('#anatomyOpacity').value=pct;const globalOpacity=pct/100;for(const mesh of surfaces){const opacity=globalOpacity*(mesh.userData.layerOpacity??1);mesh.material.transparent=opacity<1;mesh.material.opacity=opacity;mesh.material.depthWrite=opacity===1;mesh.material.needsUpdate=true;}if($('#pillTransparency')){$('#pillTransparency').classList.toggle('active',pct<100);$('#pillTransparency').setAttribute('aria-pressed',String(pct<100));}}
 $('#anatomyOpacity').oninput=e=>setAnatomyOpacity(e.target.value);
 if($('#pillTransparency'))$('#pillTransparency').onclick=()=>setAnatomyOpacity(Number($('#anatomyOpacity').value)<100?100:50);
@@ -737,6 +953,12 @@ panel.innerHTML=`<div class="inspector-section-head"><h2>Estrutura</h2><p>Ajuste
 <div class="triple-fields secondary-measures"><label>Diâmetro do furo <input id="plateHole" type="number" min="1" max="8" step=".1" value="3"><small>mm</small></label><label>Afastamento da gengiva <input id="plateOffset" type="number" min="0" max="2" step=".01" value="0"><small>mm · opcional</small></label><label>Altura do apoio <input id="supportHeight" type="number" min="0" max="12" step=".1" value="4"><small>mm</small></label></div>
 <div class="pair-fields washer-fields"><label>Ø externo da arruela <span class="input-with-unit"><input id="washerOuter" type="number" min="3.4" max="12" step=".1" value="5"><em>mm</em></span></label><label>Altura da arruela <span class="input-with-unit"><input id="washerHeight" type="number" min=".2" max="4" step=".1" value=".8"><em>mm</em></span></label></div>
 <p class="help">A arruela de 5 mm é criada concentricamente em cada furo, com chanfro cônico automático para apoiar a cabeça do parafuso. Com STL importado, a estrutura projeta o percurso na superfície.</p>
+<div class="section-rule compact-rule"></div>
+<div class="inspector-section-head compact"><h3>Apoio cilíndrico ao osso</h3><p>Base acompanhando a superfície de referência.</p></div>
+<label class="simple-toggle"><input id="boneSupportEnabled" type="checkbox" checked><span>Gerar apoio sob cada parafuso</span></label>
+<label class="field-row">Folga da superfície <span class="input-with-unit"><input id="boneSupportClearance" type="number" min="0" max=".5" step=".01" value=".10"><em>mm</em></span></label>
+<p class="help">O apoio usa o diâmetro do parafuso selecionado, deixa a folga informada e só preenche o afastamento medido. Com afastamento zero, nenhum cilindro é estendido para dentro do osso.</p>
+<p class="clinical-note">A superfície ativa pode ser gengiva ou outro STL de referência. Para apoio ósseo, importe/segmente o STL do osso e confira o corte 2D; esta medida nominal não substitui validação clínica, fabricação ou conferência profissional.</p>
 <p id="pointCount" class="point-count">Pontos na arcada inferior: 0 (mínimo 2)</p>
 <div class="section-rule"></div>
 <div class="structure-placement"><div class="inspector-section-head compact"><h3>Posição da estrutura</h3><p>Mova pelos eixos ou use os botões táteis de 0,1 mm.</p></div><button id="movePlate" class="secondary-button full-button" disabled>Mover no modelo 3D</button>
@@ -750,7 +972,10 @@ panel.innerHTML=`<div class="inspector-section-head"><h2>Estrutura</h2><p>Ajuste
 <div class="inspector-section-head compact"><h3>Revisão e Protocolo</h3><p>Confira mapa de distância, corte 2D e baixe a ficha.</p></div>
 <div id="buildGuidance" class="help" role="status" aria-live="polite">A prévia aparece após posicionar pelo menos dois pinos na mesma arcada.</div>
 <p id="plateStatus" class="geometry-status" role="status">Nenhuma estrutura gerada.</p>
-<div class="view-grid review-tools"><button id="exportProtocol" disabled>Ficha cirúrgica</button><button id="exportReport" disabled>Relatório JSON</button></div>
+<p id="surfaceFitStatus" class="geometry-status" role="status">A verificação do encaixe no STL aparece após gerar a prévia.</p>
+<p id="meshQualityStatus" class="geometry-status" role="status">A qualidade digital da malha aparece após gerar a prévia.</p>
+<p id="gingivaThicknessStatus" class="geometry-status" role="status">Espessura da gengiva: indisponível até existir STL de gengiva, superfície óssea DICOM e alinhamento conferido.</p>
+<div class="view-grid review-tools"><button id="exportProtocol" disabled>Ficha cirúrgica</button><button id="exportReport" disabled>Relatório JSON</button><button id="exportReviewPackage" disabled>Pacote de revisão</button></div>
 <button id="cancelBuild" class="ghost-button full-button" style="margin-bottom:10px" disabled>Cancelar cálculo</button>
 <label class="simple-toggle"><input id="distanceMapToggle" type="checkbox" checked><span>Mapa de contato: vermelho = interseção · âmbar = folga abaixo de 0,12 mm</span></label>
 <label class="simple-toggle"><input id="isolatePlate" type="checkbox"><span>Ver somente a estrutura</span></label>
@@ -818,12 +1043,13 @@ document.querySelectorAll('[data-side-action]').forEach(button=>button.addEventL
 }));
 document.querySelectorAll('[data-panel-tab]').forEach(button=>button.onclick=()=>{delete $('#structureView').dataset.activeContext;showInspectorTab(button.dataset.panelTab);});
 $('#quickInsertPin').onclick=()=>{showInspectorTab('pins');setTool('screw');};
+$('#quickInsertMiniPillar').onclick=()=>{showInspectorTab('pins');setTool('miniPillar');};
 $('#mobileSizeJump').onclick=()=>{showInspectorTab('structure');$('#plateWidth').scrollIntoView({behavior:'smooth',block:'center'});$('#plateWidth').focus({preventScroll:true});};
 $('#mobileModelJump').onclick=()=>{$('.left-panel').scrollIntoView({behavior:'smooth',block:'start'});$('#jawOpening').focus({preventScroll:true});};
 function syncDimensionControls(){for(const [numberId,rangeId] of [['plateWidth','plateWidthRange'],['plateThickness','plateThicknessRange']]){const number=$('#'+numberId),range=$('#'+rangeId),value=Number(number.value);if(Number.isFinite(value)&&number.value!==''&&value>=Number(range.min)&&value<=Number(range.max))range.value=String(value);}const width=Number($('#plateWidth').value),thickness=Number($('#plateThickness').value);$('#profileBar').style.width=Math.max(24,Math.min(54,width*5))+'px';$('#profileBar').style.height=Math.max(8,Math.min(33,thickness*6))+'px';$('#mobileWidthValue').textContent=Number.isFinite(width)?width.toLocaleString('pt-BR')+' mm':'—';$('#mobileThicknessValue').textContent=Number.isFinite(thickness)?thickness.toLocaleString('pt-BR')+' mm':'—';}
 function markSizeEdited(){syncDimensionControls();const width=Number($('#plateWidth').value),thickness=Number($('#plateThickness').value),valid=$('#plateWidth').value!==''&&$('#plateThickness').value!==''&&width>=2&&width<=12&&thickness>=.5&&thickness<=6;const hint=$('#sizeHint');hint.classList.add('dirty');hint.textContent=valid?(plate?'Atualizando a estrutura…':'Medidas prontas para a primeira prévia.'):'Confira largura (2–12 mm) e espessura (0,5–6 mm).';if(plate&&valid)scheduleLiveBuild();$('#buildPlate').textContent=plate?'Atualizar prévia':'Gerar prévia';$('#footerState').textContent=valid?(plate?'Atualizando estrutura em tempo real':'Medidas prontas para gerar'):'Corrija as medidas antes de gerar a prévia';$('#footerState').classList.toggle('warning',!valid);}
 for(const [numberId,rangeId] of [['plateWidth','plateWidthRange'],['plateThickness','plateThicknessRange']]){const number=$('#'+numberId),range=$('#'+rangeId);number.addEventListener('input',markSizeEdited);range.addEventListener('input',()=>{number.value=range.value;number.dispatchEvent(new Event('input',{bubbles:true}));});}
-for(const id of ['plateHole','plateOffset','supportHeight','washerOuter','washerHeight']){$('#'+id).addEventListener('input',()=>{for(const pin of pins)if(pin.userData.prostheticConnector){syncConnectorPreview(pin);syncScrewPreview(pin);}if(plate&&Number.isFinite(Number($('#'+id).value)))scheduleLiveBuild();$('#footerState').textContent=plate?'Atualizando a estrutura…':'Parâmetros prontos para gerar';});$('#'+id).addEventListener('blur',()=>checkPlate());}
+for(const id of ['plateHole','plateOffset','supportHeight','washerOuter','washerHeight','boneSupportEnabled','boneSupportClearance']){$('#'+id).addEventListener('input',()=>{for(const pin of pins)if(pin.userData.prostheticConnector){syncConnectorPreview(pin);syncScrewPreview(pin);}const control=$('#'+id),valid=control.type==='checkbox'||Number.isFinite(Number(control.value));if(plate&&valid)scheduleLiveBuild();$('#footerState').textContent=plate?'Atualizando a estrutura…':'Parâmetros prontos para gerar';});$('#'+id).addEventListener('blur',()=>checkPlate());}
 document.addEventListener('input',event=>{if(event.target?.id==='plateOffset'){const value=Number(event.target.value);if(Number.isFinite(value)&&value<0){event.target.value='0';toast('O afastamento não pode ser negativo.');}}},true);
 syncDimensionControls();
 $('#movePlate').onclick=()=>setTool(tool==='plateMove'?'select':'plateMove');
@@ -832,10 +1058,10 @@ for(const btn of document.querySelectorAll('[data-nudge-plate]')){btn.onclick=()
 for(const input of document.querySelectorAll('[data-plate-axis]')){input.oninput=()=>{const value=Number(input.value);if(!plate||input.value===''||!Number.isFinite(value)||Math.abs(value)>=10000)return;platePlacement[input.dataset.plateAxis]=value;setPlateTranslation();markPlacementDirty();};input.onchange=()=>{input.oninput();validatePlatePlacement();};input.onblur=syncPlateControls;}
 $('#moveStep').onchange=e=>{const step=Number(e.target.value);transform.setTranslationSnap(step||null);document.querySelectorAll('[data-coordinate],[data-plate-axis]').forEach(el=>el.step=step||'any');};$('#moveStep').dispatchEvent(new Event('change'));
 transform.setRotationSnap(THREE.MathUtils.degToRad(.1));
-const plateWorkerUrl='./plate-worker.js?v=38';
+const plateWorkerUrl='./plate-worker.js?v=42';
 let worker=new Worker(plateWorkerUrl,{type:'module'}),buildTimer,liveBuildTimer=0,liveBuildRequested=false;
-const inputIds=['plateWidth','plateThickness','plateHole','plateOffset','supportHeight','washerOuter','washerHeight','meshTolerance','plateJaw'];
-function structureInput(){const jaw=$('#plateJaw').value,reference=surfaceReferenceByJaw[jaw];return {points:pins.filter(p=>p.userData.jaw===jaw).map(p=>{const position=p.position.toArray(),override=p.userData.normalOverride,raw=override||new THREE.Vector3(0,1,0).applyQuaternion(p.quaternion).toArray(),normal=override?new THREE.Vector3(...override).normalize().toArray():surfaceAlignedPinNormal(position,raw,reference);return {position,normal,role:p.userData.role||'fixation',prostheticConnector:p.userData.prostheticConnector?{...p.userData.prostheticConnector}:null};}),width:Number($('#plateWidth').value),thickness:Number($('#plateThickness').value),hole:Number($('#plateHole').value),offset:Number($('#plateOffset').value),supportHeight:Number($('#supportHeight').value),washerOuter:Number($('#washerOuter').value),washerHeight:Number($('#washerHeight').value),tolerance:Number($('#meshTolerance').value),localReliefMm,surface:reference};}
+const inputIds=['plateWidth','plateThickness','plateHole','plateOffset','supportHeight','washerOuter','washerHeight','boneSupportEnabled','boneSupportClearance','meshTolerance','plateJaw'];
+function structureInput(){const jaw=$('#plateJaw').value,reference=surfaceReferenceByJaw[jaw];return {points:pins.filter(p=>p.userData.jaw===jaw).map(p=>{const position=p.position.toArray(),override=p.userData.normalOverride,raw=override||new THREE.Vector3(0,1,0).applyQuaternion(p.quaternion).toArray(),normal=override?new THREE.Vector3(...override).normalize().toArray():surfaceAlignedPinNormal(position,raw,reference);return {position,normal,role:p.userData.role||'fixation',diameter:Number.isFinite(Number(p.userData.diameter))?Number(p.userData.diameter):undefined,length:Number.isFinite(Number(p.userData.length))?Number(p.userData.length):undefined,prostheticConnector:p.userData.prostheticConnector?{...p.userData.prostheticConnector}:null};}),miniPillars:miniPillars.filter(p=>p.jaw===jaw).map(({id,t,position,normal,height,baseDiameter,topDiameter})=>({id,t,position,normal,height,baseDiameter,topDiameter})),width:Number($('#plateWidth').value),thickness:Number($('#plateThickness').value),hole:Number($('#plateHole').value),offset:Number($('#plateOffset').value),supportHeight:Number($('#supportHeight').value),washerOuter:Number($('#washerOuter').value),washerHeight:Number($('#washerHeight').value),boneSupport:{...DEFAULT_BONE_SUPPORT,enabled:$('#boneSupportEnabled')?.checked!==false,clearanceMm:Number($('#boneSupportClearance')?.value??DEFAULT_BONE_SUPPORT.clearanceMm)},tolerance:Number($('#meshTolerance').value),localReliefMm,surface:reference,surfaceFit:reference?{enabled:true,source:'STL reference surface'}:null};}
 function structureParameters(){const {surface,...parameters}=structureInput();return parameters;}
 function startBuild({live=false}={}){clearTimeout(liveBuildTimer);if(!unitsConfirmed){guideUnitConfirmation();return false;}const input=structureInput();input.placementMm=platePlacement.toArray();if(input.points.length<2){$('#plateStatus').textContent='A arcada selecionada tem '+input.points.length+' pino(s).';showBuildFailure('Escolha entre 2 e 24 pontos na mesma arcada.');return false;}if(!live)removePlate();if(workerBusy)restartWorker();input.surfaceRevision=surfaceRevision;input.hasSurface=Boolean(input.surface);if(workerSurfaceRevision===surfaceRevision)input.surface=null;else workerSurfaceRevision=surfaceRevision;liveBuildRequested=live;pendingSignature=signature();const id=++buildId;$('#buildPlate').disabled=true;$('#exportStudyPlate').disabled=true;$('#buildPlate').textContent=live?'Atualizando…':'Gerando prévia…';$('#footerState').textContent=live?'Atualizando estrutura em tempo real':'Calculando e verificando a malha';$('#footerState').classList.toggle('warning',false);$('#cancelBuild').disabled=false;$('#plateStatus').textContent=live?'Atualizando a malha com as novas medidas…':'Construindo e verificando a malha…';$('#buildGuidance').textContent=live?'A prévia anterior permanece visível até a nova malha ficar pronta.':'Verificando percurso e tentando ajustes próximos de afastamento…';$('#buildGuidance').className='help';clearTimeout(buildTimer);buildTimer=setTimeout(()=>cancelCalculation('Cálculo excedeu 90 segundos. Simplifique o percurso ou reduza a resolução.'),90000);workerBusy=true;worker.postMessage({id,input});return true;}
 const startBuildBase=startBuild;
@@ -850,6 +1076,7 @@ function scheduleLiveBuild(){
   $('#exportStudyPlate').disabled=true;
   $('#exportReport').disabled=true;
   if($('#exportProtocol'))$('#exportProtocol').disabled=true;
+  if($('#exportReviewPackage'))$('#exportReviewPackage').disabled=true;
   $('#buildPlate').textContent='Atualizando…';
   $('#footerState').textContent='Atualizando estrutura em tempo real…';
   $('#footerState').classList.remove('warning');
@@ -876,15 +1103,100 @@ function updateContactOverlay(mask){
   contactOverlay=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0xff4f42,transparent:true,opacity:.34*(plate.material.opacity??1),depthWrite:false,side:THREE.DoubleSide}));
   contactOverlay.visible=plate.visible;contactOverlay.position.copy(plate.position);contactOverlay.renderOrder=plate.renderOrder+1;platePivot.add(contactOverlay);
 }
-function removePlate(){clearTimeout(placementCheckTimer);removeContactMarker();removeContactOverlay();if(platePivot){if(transform.object===platePivot)transform.detach();platePivot.parent?.remove(platePivot);disposeObject(platePivot);plate=null;platePivot=null;}plateBaseAudit=null;buildReport=null;$('#exportPlate').disabled=true;$('#exportStudyPlate').disabled=true;$('#exportReport').disabled=true;if($('#exportProtocol'))$('#exportProtocol').disabled=true;if($('#distanceLegend'))$('#distanceLegend').hidden=true;if(tool==='plateMove')setTool('select');syncPlateControls();renderImportedLayerList();}
-function checkPlate(){if(liveBuildRequested)return;if(plate&&signature()!==plateSignature){$('#plateStatus').textContent='Medidas ou percurso alterados. Recalculando a prévia…';$('#footerState').textContent='Atualização automática pendente…';$('#footerState').classList.remove('warning');$('#buildPlate').textContent='Atualizando…';}}
+function removePlate(){clearTimeout(placementCheckTimer);removeContactMarker();removeContactOverlay();if(platePivot){if(transform.object===platePivot)transform.detach();platePivot.parent?.remove(platePivot);disposeObject(platePivot);plate=null;platePivot=null;}plateBaseAudit=null;buildReport=null;$('#exportPlate').disabled=true;$('#exportStudyPlate').disabled=true;$('#exportReport').disabled=true;if($('#exportProtocol'))$('#exportProtocol').disabled=true;if($('#exportReviewPackage'))$('#exportReviewPackage').disabled=true;if($('#distanceLegend'))$('#distanceLegend').hidden=true;if(['plateMove','miniPillar','miniPillarMove'].includes(tool))setTool('select');syncPlateControls();updateSurfaceFitStatus();renderImportedLayerList();}
+function checkPlate(){if(liveBuildRequested)return;if(plate&&signature()!==plateSignature){const pillarsChanged=JSON.stringify(structureInput().miniPillars)!==JSON.stringify(buildReport?.miniPillars?.map(({dimensions})=>dimensions)||[]);$('#plateStatus').textContent=pillarsChanged?'Mini pilares alterados. Gere a estrutura novamente.':'Medidas ou percurso alterados. Gere a prévia novamente.';$('#footerState').textContent='Prévia pendente de geração';$('#footerState').classList.add('warning');$('#buildPlate').textContent='Atualizar prévia';}}
+function externalGingivaReference(jaw){
+  const candidates=surfaces.filter(mesh=>{
+    if(mesh.userData.jaw!==jaw)return false;
+    const role=String(mesh.userData.layerRole||'').toLowerCase();
+    const name=String(mesh.name||'').toLowerCase();
+    return mesh.userData.anatomyType==='gingiva'||role==='gingiva'||/gum|gingiv|gengiva|mucosa/.test(name);
+  });
+  const mesh=candidates.find(candidate=>candidate.visible!==false)||candidates[0];
+  if(!mesh?.geometry?.attributes?.position?.count)return null;
+  mesh.updateWorldMatrix(true,false);
+  if(!mesh.geometry.attributes.normal)mesh.geometry.computeVertexNormals();
+  const position=mesh.geometry.attributes.position,normal=mesh.geometry.attributes.normal;
+  const normalMatrix=new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+  const stride=Math.max(1,Math.ceil(position.count/6000));
+  const positions=[],normals=[],point=new THREE.Vector3(),vector=new THREE.Vector3();
+  for(let i=0;i<position.count;i+=stride){
+    point.fromBufferAttribute(position,i).applyMatrix4(mesh.matrixWorld);
+    vector.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix).normalize();
+    positions.push(point.x,point.y,point.z);normals.push(vector.x,vector.y,vector.z);
+  }
+  return {positions:new Float32Array(positions),normals:new Float32Array(normals),source:mesh.name};
+}
+function updateGingivaThicknessStatus(){
+  const element=$('#gingivaThicknessStatus');
+  if(!element)return;
+  const quick=$('#gingivaThicknessQuickStatus'),quickCard=$('#gingivaThicknessQuickCard');
+  const publish=(message,kind='warning')=>{
+    element.textContent=message;element.className=`geometry-status ${kind}`;
+    if(quick){quick.textContent=message.replace(/^Espessura digital da gengiva\s*·\s*/,'');quickCard?.classList.toggle('is-available',kind!=='warning');quickCard?.classList.toggle('is-warning',kind==='warning');}
+  };
+  const jaw=$('#plateJaw')?.value||'lower';
+  const outer=externalGingivaReference(jaw);
+  const refs=window.exoDicomPersistence?.getThicknessReferences?.()||[];
+  const usable=refs.filter(ref=>ref.registrationConfirmed&&ref.positions?.length);
+  const setUnavailable=(message)=>{publish(`Espessura da gengiva indisponível: ${message}`,'warning');if(buildReport)buildReport.gingivaThickness={status:'unavailable',reason:message,source:'DICOM/SEG'};};
+  const reason=thicknessAvailabilityReason({hasOuter:Boolean(outer),hasDicom:Boolean(window.protese3D?.hasDicomLayer?.()),hasReferences:usable.length>0,registrationConfirmed:usable.length>0});
+  if(reason){setUnavailable(reason);return;}
+  const innerPositions=usable.reduce((all,ref)=>{all.push(...ref.positions);return all;},[]);
+  const result=measureGingivaThickness({outerPositions:outer.positions,outerNormals:outer.normals,innerPositions,voxelSpacingMm:usable[0].voxelSpacingMm});
+  const segmentLabel=usable.map(ref=>ref.label).filter(Boolean).join(', ')||'superfície óssea derivada do DICOM';
+  const sourceLabel=[...new Set(usable.map(ref=>ref.source).filter(Boolean))].join(' + ')||'DICOM/SEG';
+  const report={...result,source:sourceLabel,segment:segmentLabel,registrationConfirmed:true,outerSource:outer.source};
+  if(buildReport)buildReport.gingivaThickness=report;
+  if(result.status==='unavailable'){setUnavailable(result.reason||'não foi possível relacionar as superfícies.');return;}
+  const summary=`média ${result.meanMm.toFixed(2)} mm · mediana ${result.medianMm.toFixed(2)} mm · faixa ${result.minMm.toFixed(2)}–${result.maxMm.toFixed(2)} mm · ${result.measuredSamples} pontos`;
+  const qualifier=result.status==='review'?' Cobertura parcial ou pontos incertos; revise no corte 2D.':'';
+  const method=sourceLabel.includes('DICOM SEG')?'segmentação DICOM SEG':'superfície DICOM derivada pelo limiar de intensidade';
+  publish(`Espessura digital da gengiva · ${summary}.${qualifier} Calculada a partir da ${method}; revisão profissional obrigatória.`,result.status==='review'?'review':'review');
+}
+function updateSurfaceFitStatus(){
+  const element=$('#surfaceFitStatus');
+  if(!element)return;
+  updateGingivaThicknessStatus();
+  if(!buildReport){
+    element.textContent='A verificação do encaixe no STL aparece após gerar a prévia.';
+    element.className='geometry-status';
+    if($('#meshQualityStatus')){
+      $('#meshQualityStatus').textContent='A qualidade digital da malha aparece após gerar a prévia.';
+      $('#meshQualityStatus').className='geometry-status';
+    }
+    return;
+  }
+  const summary=summarizeSurfaceFit({
+    surfaceFit:buildReport.surfaceFit,
+    surfaceClearanceMm:buildReport.surfaceClearanceMm,
+    surfaceClearanceWarning:buildReport.surfaceClearanceWarning,
+    clearance:buildReport.clearance,
+    audit:buildReport.geometry
+  });
+  buildReport.surfaceFitSummary=summary;
+  const clearance=summary.surfaceClearanceMm===null?'folga não calculada':`folga mínima estimada ${summary.surfaceClearanceMm.toFixed(2)} mm`;
+  const anchors=summary.anchorCount?`${summary.anchorCount} pinos projetados no STL`:'nenhum pino projetado no STL';
+  element.textContent=summary.status==='blocked'
+    ? `Verificação STL bloqueada: ${summary.issues.join('; ')}.`
+    : `STL: ${anchors}; ${clearance}. Revisão profissional obrigatória; não é validação clínica.`;
+  element.className=`geometry-status ${summary.status==='blocked'?'warning':'review'}`;
+  const quality=summarizeMeshQuality({audit:buildReport.geometry,surfaceFitSummary:summary,clearance:buildReport.clearance,exportInfo:buildReport.export??(buildReport.exportVerification?{verification:buildReport.exportVerification}:null)});
+  buildReport.qualitySummary=quality;
+  const qualityElement=$('#meshQualityStatus');
+  if(qualityElement){
+    const passed=quality.checks.filter(check=>check.status==='pass').length;
+    qualityElement.textContent=`${quality.label} · ${passed}/${quality.checks.length} verificações objetivas concluídas.`;
+    qualityElement.className=`geometry-status ${quality.status==='blocked'?'warning':quality.status==='pending'?'review':'review'}`;
+  }
+}
 function setPlateTranslation(){if(platePivot)platePivot.position.copy(plateGeometryCenter).add(platePlacement);}
-function syncPlateControls(){for(const axis of ['x','y','z']){const input=$('#plate'+axis.toUpperCase());if(!input)continue;input.disabled=!plate;input.value=platePlacement[axis].toFixed(3);}for(const btn of document.querySelectorAll('[data-nudge-plate]'))btn.disabled=!plate;const move=$('#movePlate'),reset=$('#resetPlatePosition');if(move){move.disabled=!plate;move.classList.toggle('active',tool==='plateMove'&&Boolean(plate));}if(reset)reset.disabled=!plate;}
+function syncPlateControls(){for(const axis of ['x','y','z']){const input=$('#plate'+axis.toUpperCase());if(!input)continue;input.disabled=!plate;input.value=platePlacement[axis].toFixed(3);}for(const btn of document.querySelectorAll('[data-nudge-plate]'))btn.disabled=!plate;const move=$('#movePlate'),reset=$('#resetPlatePosition');if(move){move.disabled=!plate;move.classList.toggle('active',tool==='plateMove'&&Boolean(plate));}if(reset)reset.disabled=!plate;updateSurfaceFitStatus();}
 function applyPlateDistanceMap(){if(!plate||!buildReport)return;const ref=surfaceReferenceByJaw[buildReport.jaw],active=Boolean(ref?.count),cached=plate.userData.distanceMap,cachePosition=plate.userData.distanceMapPlacement;let dm=null;if(active&&cached&&cachePosition?.every((value,i)=>Math.abs(value-platePlacement.toArray()[i])<1e-9)){dm=cached;buildReport.lastDistanceMap=dm;}else if(active){const jawPins=pins.filter(p=>p.userData.jaw===buildReport.jaw).map(p=>({position:p.position.toArray(),normal:effectivePinNormal(p,ref).toArray()}));const aligned=alignSurfaceNormalsToPins(ref,jawPins);dm=computeVertexDistanceMap(plate.geometry.attributes.position.array,aligned,platePlacement.toArray(),plate.geometry.attributes.normal?.array);buildReport.lastDistanceMap={minDistanceMm:dm.minDistanceMm,worstPoint:dm.worstPoint,counts:dm.counts,contactMask:dm.contactMask};plate.userData.distanceMap=dm;plate.userData.distanceContactMask=dm.contactMask;plate.userData.distanceMapPlacement=[...platePlacement];}plate.geometry.deleteAttribute('color');plate.material.vertexColors=false;plate.material.color.setHex(0x59636d);plate.material.needsUpdate=true;updateContactOverlay(dm?.contactMask||plate.userData.distanceContactMask);if($('#distanceLegend'))$('#distanceLegend').hidden=!(distanceMapActive&&active);}
 function setDistanceMap(enabled){distanceMapActive=Boolean(enabled);if($('#distanceMapToggle'))$('#distanceMapToggle').checked=distanceMapActive;if($('#pillDistanceMap')){$('#pillDistanceMap').classList.toggle('active',distanceMapActive);$('#pillDistanceMap').setAttribute('aria-pressed',String(distanceMapActive));}applyPlateDistanceMap();}
 if($('#distanceMapToggle'))$('#distanceMapToggle').onchange=e=>setDistanceMap(e.target.checked);
 if($('#pillDistanceMap'))$('#pillDistanceMap').onclick=()=>setDistanceMap(!distanceMapActive);
-function markPlacementDirty(){if(!plate)return;clearTimeout(placementCheckTimer);if(buildReport)delete buildReport.export;$('#exportPlate').disabled=true;$('#exportStudyPlate').disabled=true;$('#exportReport').disabled=true;if($('#exportProtocol'))$('#exportProtocol').disabled=true;$('#plateStatus').textContent=transform.dragging?'Posição alterada. Solte os eixos para verificar o contato.':'Posição alterada. Verificando contato com a gengiva…';if(!transform.dragging)placementCheckTimer=setTimeout(validatePlatePlacement,250);}
+function markPlacementDirty(){if(!plate)return;clearTimeout(placementCheckTimer);if(buildReport)delete buildReport.export;$('#exportPlate').disabled=true;$('#exportStudyPlate').disabled=true;$('#exportReport').disabled=true;if($('#exportProtocol'))$('#exportProtocol').disabled=true;if($('#exportReviewPackage'))$('#exportReviewPackage').disabled=true;$('#plateStatus').textContent=transform.dragging?'Posição alterada. Solte os eixos para verificar o contato.':'Posição alterada. Verificando contato com a gengiva…';if(!transform.dragging)placementCheckTimer=setTimeout(validatePlatePlacement,250);}
 function nearestPinToPoint(point,jawName){const list=pins.filter(p=>p.userData.jaw===jawName);if(!point||!list.length)return null;const target=new THREE.Vector3(...point);let best=list[0],dist=Infinity;for(const p of list){const d=p.position.distanceToSquared(target);if(d<dist){dist=d;best=p;}}return best;}
 function adaptStructureRelief(){
   if(!buildReport)return;
@@ -915,7 +1227,7 @@ function validatePlatePlacement(note=''){clearTimeout(placementCheckTimer);if(!p
 function layers(){const isolate=$('#isolatePlate').checked;for(const m of surfaces){const imported=m.userData.layerId!==undefined;m.visible=!isolate&&(imported?m.userData.layerVisible!==false:(!['mandible','right-maxilla','left-maxilla'].includes(m.name)||$('#bonesToggle').checked));}for(const p of pins){p.visible=!isolate&&$('#showPins').checked;const numberLabel=p.children.find(child=>child.userData?.pinNumberLabel);if(numberLabel)numberLabel.visible=!isolate&&$('#showPins').checked&&$('#showPinNumbers').checked;}for(const [group,jaw] of [[upperToothLabels,upper],[lowerToothLabels,lower]])group.visible=!isolate&&$('#showToothNames').checked&&jaw.visible;transform.visible=!isolate&&Boolean(transform.object);if(isolate)transform.detach();}
 $('#isolatePlate').onchange=()=>{if($('#isolatePlate').checked&&tool==='plateMove')setTool('select');layers();fit();};$('#showPins').onchange=layers;$('#showPinNumbers').onchange=layers;$('#showToothNames').onchange=layers;$('#bonesToggle').onchange=layers;
 $('#pointRole').onchange=e=>{if(selected){selected.userData.role=e.target.value;if(selected.userData.prostheticConnector)pinGeometry(selected);checkPlate();scheduleLiveBuild();checkpoint();}};
-$('#plateJaw').onchange=()=>{updatePointCount();syncCurveControls();checkPlate();scheduleLiveBuild();};
+$('#plateJaw').onchange=()=>{updatePointCount();syncCurveControls();checkPlate();scheduleLiveBuild();updateGingivaThicknessStatus();};
 function reorder(delta){if(!selected)return;const relevant=pins.filter(p=>p.userData.jaw===selected.userData.jaw),i=relevant.indexOf(selected),other=relevant[i+delta];if(!other)return;const a=pins.indexOf(selected),b=pins.indexOf(other);[pins[a],pins[b]]=[pins[b],pins[a]];refreshList();checkPlate();scheduleLiveBuild();checkpoint();}
 $('#earlierPoint').onclick=()=>reorder(-1);$('#laterPoint').onclick=()=>reorder(1);
 let pendingSignature='';
@@ -983,7 +1295,7 @@ function syncQuickBuild(){
   const eligible=counts.upper>=2||counts.lower>=2;
   quickBuild.hidden=!eligible;
   quickBuild.disabled=$('#buildPlate').disabled||!unitsConfirmed;
-  quickBuild.textContent=$('#buildPlate').disabled?'Calculando prévia…':plate?'Atualizar prévia da estrutura':'Gerar prévia da estrutura';
+  quickBuild.textContent=$('#buildPlate').disabled?'Calculando prévia…':plate?'Atualizar prévia da estrutura':miniPillars.length?'Gerar estrutura com mini pilares':'Gerar prévia da estrutura';
   quickBuild.title=!unitsConfirmed?'Confirme as coordenadas em milímetros no painel de modelo.':'';
   syncJawControls();
 }
@@ -997,8 +1309,12 @@ quickBuild.onclick=()=>{
   if(window.matchMedia('(min-width: 851px)').matches&&review?.getAttribute('aria-expanded')!=='true')review?.click();
   startBuild();syncQuickBuild();
 };
-function receiveBuild({data}){if(data.id!==buildId)return;workerBusy=false;clearTimeout(buildTimer);const wasLive=liveBuildRequested;liveBuildRequested=false;$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;if(data.error){if(wasLive)removePlate();$('#plateStatus').textContent='Motivo técnico: '+data.error;showBuildFailure(data.error,data.attempts);return;}if(signature()!==pendingSignature){$('#plateStatus').textContent='Os pontos mudaram durante o cálculo. Gere novamente.';$('#buildPlate').textContent='Atualizar prévia';$('#footerState').textContent='Pinos alterados · atualize a prévia';$('#footerState').classList.add('warning');return;}const originalOffset=Number($('#plateOffset').value);if(data.result.appliedOffset!==originalOffset){$('#plateOffset').value=data.result.appliedOffset;checkpoint();}pendingSignature=signature();if(platePivot){if(transform.object===platePivot)transform.detach();platePivot.parent?.remove(platePivot);disposeObject(platePivot);plate=null;platePivot=null;}const g=new THREE.BufferGeometry(),renderVertices=data.result.renderVertices??data.result.vertices,renderIndices=data.result.renderIndices??data.result.indices;g.setAttribute('position',new THREE.BufferAttribute(renderVertices,3));if(renderIndices)g.setIndex(new THREE.BufferAttribute(renderIndices,1));if(data.result.renderNormals)g.setAttribute('normal',new THREE.BufferAttribute(data.result.renderNormals,3));else g.computeVertexNormals();g.computeBoundingBox();g.boundingBox.getCenter(plateGeometryCenter);plate=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({color:0x59636d,roughness:.3,metalness:.72,clearcoat:.28,clearcoatRoughness:.18,side:THREE.DoubleSide}));plate.position.copy(plateGeometryCenter).negate();platePivot=new THREE.Group();setPlateTranslation();platePivot.add(plate);($('#plateJaw').value==='lower'?lower:upper).add(platePivot);plateSignature=pendingSignature;plateVolume=data.result.volume;plateBaseAudit=data.result.audit;
- buildReport={schemaVersion:1,generatedAt:new Date().toISOString(),units:'mm',frame:'Referencial local da arcada, com abertura visual removida',jaw:$('#plateJaw').value,parameters:structureParameters(),placementMm:platePlacement.toArray(),geometry:{...data.result.audit,boundsMm:shiftedBounds(data.result.audit.boundsMm,platePlacement.toArray())},clearance:null,lastDistanceMap:data.result.distanceMap?{minDistanceMm:data.result.distanceMap.minDistanceMm,worstPoint:data.result.distanceMap.worstPoint,counts:data.result.distanceMap.counts,contactMask:data.result.distanceMap.contactMask}:null,surfaceClearanceMm:data.result.surfaceClearanceMm??null,surfaceClearanceWarning:Boolean(data.result.surfaceClearanceWarning),approximation:data.result.approximation,components:data.result.components,manufacturing:{printer:null,material:null,requiredToleranceMm:null,validated:false},limitations:['Encaixe anatômico e colisões não verificados por análise volumétrica integral','Espessura mínima global e resistência não verificadas','Fixador do mini pilar com geometria paramétrica de fundo fechado; medidas e compatibilidade de fabricante não verificadas','Sem validação clínica ou de fabricação']};
+function receiveBuild({data}){if(data.id!==buildId)return;workerBusy=false;clearTimeout(buildTimer);const wasLive=liveBuildRequested;liveBuildRequested=false;$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;if(data.error){if(wasLive)removePlate();$('#plateStatus').textContent='Motivo técnico: '+data.error;showBuildFailure(data.error,data.attempts);return;}if(signature()!==pendingSignature){$('#plateStatus').textContent='Os pontos mudaram durante o cálculo. Gere novamente.';$('#buildPlate').textContent='Atualizar prévia';$('#footerState').textContent='Pinos alterados · atualize a prévia';$('#footerState').classList.add('warning');return;}const originalOffset=Number($('#plateOffset').value);if(data.result.appliedOffset!==originalOffset){$('#plateOffset').value=data.result.appliedOffset;checkpoint();}pendingSignature=signature();if(platePivot){if(transform.object===platePivot)transform.detach();platePivot.parent?.remove(platePivot);disposeObject(platePivot);plate=null;platePivot=null;}const g=new THREE.BufferGeometry(),renderVertices=data.result.renderVertices??data.result.vertices,renderIndices=data.result.renderIndices??data.result.indices;g.setAttribute('position',new THREE.BufferAttribute(renderVertices,3));if(renderIndices)g.setIndex(new THREE.BufferAttribute(renderIndices,1));if(data.result.renderNormals)g.setAttribute('normal',new THREE.BufferAttribute(data.result.renderNormals,3));else g.computeVertexNormals();g.computeBoundingBox();g.boundingBox.getCenter(plateGeometryCenter);plate=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({color:0xc5ceda,roughness:.19,metalness:.88,envMap:metalEnvironment,envMapIntensity:1.5,clearcoat:.2,clearcoatRoughness:.17,side:THREE.DoubleSide}));plate.position.copy(plateGeometryCenter).negate();platePivot=new THREE.Group();setPlateTranslation();platePivot.add(plate);($('#plateJaw').value==='lower'?lower:upper).add(platePivot);plateSignature=pendingSignature;plateVolume=data.result.volume;plateBaseAudit=data.result.audit;
+ buildReport={schemaVersion:1,generatedAt:new Date().toISOString(),units:'mm',frame:'Referencial local da arcada, com abertura visual removida',jaw:$('#plateJaw').value,parameters:structureParameters(),placementMm:platePlacement.toArray(),geometry:{...data.result.audit,boundsMm:shiftedBounds(data.result.audit.boundsMm,platePlacement.toArray())},clearance:null,lastDistanceMap:data.result.distanceMap?{minDistanceMm:data.result.distanceMap.minDistanceMm,worstPoint:data.result.distanceMap.worstPoint,counts:data.result.distanceMap.counts,contactMask:data.result.distanceMap.contactMask}:null,surfaceClearanceMm:data.result.surfaceClearanceMm??null,surfaceClearanceWarning:Boolean(data.result.surfaceClearanceWarning),surfaceCrossingPoint:data.result.surfaceCrossingPoint??null,surfaceFit:data.result.surfaceFit??null,boneSupport:data.result.approximation?.boneSupport??null,boneSupportSeats:data.result.boneSupportSeats??[],approximation:data.result.approximation,components:data.result.components,validationWarnings:data.result.validationWarnings??[],manufacturing:{printer:null,material:null,requiredToleranceMm:null,validated:false},limitations:['Encaixe anatômico e colisões não verificados por análise volumétrica integral','Espessura mínima global e resistência não verificadas','A superfície STL é uma referência geométrica; não confirma osso ou gengiva sem segmentação validada','O apoio cilíndrico acompanha a superfície geométrica ativa; confirme que ela é osso segmentado antes de usar essa função','Fixador do mini pilar com geometria paramétrica de fundo fechado; medidas e compatibilidade de fabricante não verificadas','Sem validação clínica ou de fabricação']};
+ buildReport.miniPillars=(data.result.miniPillarSeats||[]).map(seat=>({...seat,dimensions:structureInput().miniPillars.find(p=>p.id===seat.id)||null,provisional:true}));
+ for(const seat of data.result.miniPillarSeats||[]){const pillar=miniPillars.find(item=>item.id===seat.id&&item.jaw===buildReport.jaw);if(pillar){pillar.previewPosition=seat.position;pillar.previewNormal=seat.normal;}}
+ refreshMiniPillarMarkers();refreshMiniPillarList();
+ updateSurfaceFitStatus();
  plate.userData.distanceMap=buildReport.lastDistanceMap;plate.userData.distanceContactMask=data.result.distanceMap?.contactMask??null;plate.userData.distanceMapPlacement=data.result.distanceMap?.placement??platePlacement.toArray();plate.userData.surfaceClearancePlacement=platePlacement.toArray();
  buildReport.construction=data.result.construction??null;
  plate.name='generated-structure';plate.userData.layerRole='structure';plate.userData.layerVisible=true;plate.userData.layerOpacity=.95;
@@ -1007,15 +1323,17 @@ function receiveBuild({data}){if(data.id!==buildId)return;workerBusy=false;clear
  plate.userData.curveSamples=data.result.curveSamples??[];updateCurveAdjustmentMarkers();
  plate.userData.screwSeats=new Map();
  const orderedPins=pins.filter(pin=>pin.userData.jaw===buildReport.jaw);
- data.result.screwSeats?.forEach(({position,normal},i)=>{
+ data.result.screwSeats?.forEach(({position,normal,boneSupport},i)=>{
    const pin=orderedPins[i];
    if(!pin)return;
    plate.userData.screwSeats.set(pin.userData.number,{
      jaw:buildReport.jaw,anchor:pin.position.clone(),
-     center:new THREE.Vector3(...position),axis:new THREE.Vector3(...normal)
+     center:new THREE.Vector3(...position),axis:new THREE.Vector3(...normal),boneSupport:boneSupport||null
    });
  });
- validatePlatePlacement(data.result.appliedOffset!==originalOffset?'Afastamento ajustado automaticamente para '+data.result.appliedOffset.toFixed(1)+' mm. ':'');applyClippingPlanes();layers();renderImportedLayerList();}
+ const warningText=buildReport.validationWarnings.length?`Aviso técnico do mini pilar: ${buildReport.validationWarnings.join(' ')} A prévia foi gerada para revisão. `:'';
+ const supportText=buildReport.boneSupport?.count?`Apoios cilíndricos: ${buildReport.boneSupport.count} · folga nominal ${buildReport.boneSupport.clearanceMm.toFixed(2)} mm. Confira o corte 2D e a referência óssea. `:buildReport.parameters.boneSupport?.enabled?(buildReport.surfaceFit?.enabled?'Apoio cilíndrico habilitado, mas o afastamento medido não gerou altura positiva. ':'Apoio cilíndrico habilitado, mas não há superfície de referência para acompanhar. '):'';
+ validatePlatePlacement((data.result.appliedOffset!==originalOffset?'Afastamento ajustado automaticamente para '+data.result.appliedOffset.toFixed(1)+' mm. ':'')+supportText+warningText);applyClippingPlanes();layers();renderImportedLayerList();}
 function gumsAvailable(){const jaw=$('#plateJaw').value;return surfaces.some(m=>m.userData.jaw===jaw&&m.name.toLowerCase().includes('gum'))||Boolean(surfaceReferenceByJaw[jaw]?.count);}
 function workerError(){clearTimeout(buildTimer);liveBuildRequested=false;$('#buildPlate').disabled=false;$('#buildPlate').textContent='Tentar novamente';$('#cancelBuild').disabled=true;$('#plateStatus').textContent='Falha no motor geométrico. Tente gerar novamente.';$('#footerState').textContent='Falha no cálculo · tente novamente';$('#footerState').classList.add('warning');restartWorker();}
 let workerRevision=0,workerBusy=false,workerSurfaceRevision=-1;
@@ -1023,23 +1341,52 @@ function restartWorker(){worker.terminate();worker=new Worker(`${plateWorkerUrl}
 function cancelCalculation(message='Cálculo cancelado.'){buildId++;clearTimeout(buildTimer);clearTimeout(liveBuildTimer);liveBuildRequested=false;if(workerBusy)restartWorker();$('#buildPlate').disabled=false;$('#buildPlate').textContent='Tentar novamente';$('#cancelBuild').disabled=true;$('#plateStatus').textContent=message;$('#footerState').textContent=message;$('#footerState').classList.add('warning');}
 worker.onmessage=receiveBuild;worker.onerror=workerError;$('#cancelBuild').onclick=()=>cancelCalculation();
 function download(data,name,type){const url=URL.createObjectURL(new Blob([data],{type}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
-async function exportPlateStl({study=false}={}){checkPlate();if(!plate||!unitsConfirmed||!buildReport){toast('Gere a prévia da estrutura antes de baixar.');return;}const validated=Boolean(buildReport.clearance?.verified&&!buildReport.clearance?.warning);if(!validated){const reason=buildReport.clearance?.reason||'verificação anatômica incompleta';const confirmed=window.confirm(`A estrutura foi gerada, mas há um alerta (${reason}). O arquivo será marcado como STL de estudo e não deve ser enviado para fabricação sem revisão e conferência profissional. Deseja baixar mesmo assim?`);if(!confirmed)return;}const report=buildReport,stamp=placementStamp(plateSignature,platePlacement.toArray());const mesh=new THREE.Mesh(plate.geometry);mesh.position.copy(platePlacement);mesh.updateMatrixWorld(true);const data=new STLExporter().parse(mesh,{binary:true});const buffer=data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);const digest=await crypto.subtle.digest('SHA-256',buffer);if(!plate||placementStamp(signature(),platePlacement.toArray())!==stamp){toast('A peça mudou. Gere novamente antes de exportar.');return;}const suffix=validated?'validado':'estudo-nao-validado';const name=`estrutura-${suffix}-${report.jaw}-mm.stl`;report.export={file:name,sha256:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join(''),bytes:buffer.byteLength,validated};download(buffer,name,'model/stl');toast(validated?'STL exportado após verificação.':'STL de estudo exportado com aviso.');}
+function inputProvenanceEntries(){const entries=[...(window.protese3D?.getCaseFiles?.()||[])];const dicom=window.exoDicomPersistence?.getArchiveFile?.();if(dicom)entries.unshift({kind:'dicom',file:dicom});return entries;}
+async function attachReproducibility(report){const provenance=await createInputProvenance(inputProvenanceEntries());report.inputProvenance=provenance;report.reproducibility=buildReproducibilityRecord({report,inputProvenance:provenance});}
+async function exportPlateStl({study=false}={}){checkPlate();if(!plate||!unitsConfirmed||!buildReport){toast('Gere a prévia da estrutura antes de baixar.');return;}if(signature()!==plateSignature){toast('Os mini pilares ou a barra mudaram. Gere a estrutura novamente antes de exportar.');return;}const validated=Boolean(buildReport.clearance?.verified&&!buildReport.clearance?.warning);if(!validated){const reason=buildReport.clearance?.reason||'verificação anatômica incompleta';const confirmed=window.confirm(`A estrutura foi gerada, mas há um alerta (${reason}). O arquivo será marcado como STL de estudo e não deve ser enviado para fabricação sem revisão e conferência profissional. Deseja baixar mesmo assim?`);if(!confirmed)return;}const report=buildReport,stamp=placementStamp(plateSignature,platePlacement.toArray());await attachReproducibility(report);const mesh=new THREE.Mesh(plate.geometry);mesh.position.copy(platePlacement);mesh.updateMatrixWorld(true);const data=new STLExporter().parse(mesh,{binary:true});const buffer=data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);const verification=verifyExportedStl(buffer,{expectedTriangles:report.geometry?.triangles});report.exportVerification=verification;if(!verification.valid){updateSurfaceFitStatus();toast('Exportação bloqueada: o STL final não passou na verificação independente.');return;}const digest=await crypto.subtle.digest('SHA-256',buffer);if(!plate||placementStamp(signature(),platePlacement.toArray())!==stamp){toast('A peça mudou. Gere novamente antes de exportar.');return;}const suffix=validated?'validado':'estudo-nao-validado';const name=`estrutura-${suffix}-${report.jaw}-mm.stl`;report.export={file:name,sha256:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join(''),bytes:buffer.byteLength,validated,verification};delete report.exportVerification;updateSurfaceFitStatus();download(buffer,name,'model/stl');toast(validated?'STL exportado após verificação.':'STL de estudo exportado com aviso.');}
+function surgicalProtocolForReport(report){const jawPins=pins.filter(p=>p.userData.jaw===report.jaw).map(p=>({number:p.userData.number,diameter:p.userData.diameter||2.4,length:p.userData.length,heightOffset:p.userData.heightOffset||0,role:p.userData.role||'fixation'}));return buildSurgicalProtocolHtml({caseName:$('#caseName').textContent,jaw:report.jaw,generatedAt:report.generatedAt,parameters:report.parameters,pins:jawPins,clearance:report.clearance,exportInfo:report.export||null});}
+async function exportReviewPackage(){
+  checkPlate();
+  if(!plate||!unitsConfirmed||!buildReport){toast('Gere a prévia da estrutura antes de exportar o pacote.');return;}
+  delete buildReport.export;
+  await exportPlateStl({study:true});
+  if(!buildReport?.export)return;
+  updateSurfaceFitStatus();
+  const report=buildReport,jaw=report.jaw;
+  download(JSON.stringify(report,null,2),`relatorio-geometrico-${jaw}.json`,'application/json');
+  download(surgicalProtocolForReport(report),`ficha-cirurgica-${jaw}.html`,'text/html;charset=utf-8');
+  const manifest=createReviewExportManifest({report,stlFile:report.export.file,stlSha256:report.export.sha256,stlBytes:report.export.bytes});
+  download(JSON.stringify(manifest,null,2),manifest.files.manifest,'application/json');
+  toast(manifest.validated?'Pacote de revisão exportado após verificação.':'Pacote de revisão exportado como estudo; confira antes de fabricar.');
+}
 $('#exportPlate').onclick=()=>exportPlateStl();
 $('#exportStudyPlate').onclick=()=>exportPlateStl({study:true});
 $('#exportReport').onclick=()=>{checkPlate();if(buildReport)download(JSON.stringify(buildReport,null,2),'relatorio-geometrico-'+buildReport.jaw+'.json','application/json');};
-if($('#exportProtocol'))$('#exportProtocol').onclick=()=>{checkPlate();if(!buildReport)return;const jawPins=pins.filter(p=>p.userData.jaw===buildReport.jaw).map(p=>({number:p.userData.number,diameter:p.userData.diameter||2.4,length:p.userData.length,heightOffset:p.userData.heightOffset||0,role:p.userData.role||'fixation'}));const html=buildSurgicalProtocolHtml({caseName:$('#caseName').textContent,jaw:buildReport.jaw,generatedAt:buildReport.generatedAt,parameters:buildReport.parameters,pins:jawPins,clearance:buildReport.clearance,exportInfo:buildReport.export||null});const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));const win=window.open(url,'_blank','noopener');if(!win)download(html,'ficha-cirurgica-'+buildReport.jaw+'.html','text/html;charset=utf-8');else setTimeout(()=>URL.revokeObjectURL(url),60000);toast('Ficha cirúrgica gerada.');};
+if($('#exportProtocol'))$('#exportProtocol').onclick=()=>{checkPlate();if(!buildReport)return;const html=surgicalProtocolForReport(buildReport),url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),win=window.open(url,'_blank','noopener');if(!win)download(html,'ficha-cirurgica-'+buildReport.jaw+'.html','text/html;charset=utf-8');else setTimeout(()=>URL.revokeObjectURL(url),60000);toast('Ficha cirúrgica gerada.');};
+if($('#exportReviewPackage'))$('#exportReviewPackage').onclick=exportReviewPackage;
 $('#samplePlate').onclick=()=>{if(!articulated||!unitsConfirmed){toast('Use a anatomia demonstrativa para este exemplo.');return;}if(pins.length){toast('Restaure a demonstração antes de criar um novo exemplo.');return;}openJaw(0);lower.visible=true;upper.visible=false;$('#lowerToggle').checked=true;$('#upperToggle').checked=false;$('#plateJaw').value='lower';const gum=surfaces.find(m=>m.name==='lower-gum');scene.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(gum),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());const vertices=gum.geometry.attributes.position;
 for(let i=0;i<9;i++){const t=-Math.PI*.46+i*Math.PI*.92/8;const target=new THREE.Vector3(center.x+Math.sin(t)*size.x*.46,center.y-size.y*.15,box.min.z+size.z*(.1+.86*Math.cos(t)));let best=null,dist=Infinity;for(let j=0;j<vertices.count;j++){const p=new THREE.Vector3().fromBufferAttribute(vertices,j).applyMatrix4(gum.matrixWorld);const d=p.distanceToSquared(target);if(d<dist){dist=d;best=p;}}const normal=new THREE.Vector3(Math.sin(t),0,Math.cos(t)).normalize().transformDirection(gum.matrixWorld.clone().invert());addPin({object:gum,point:best,face:{normal}},null,{recordHistory:false});selected.userData.role=[2,3,5,6].includes(i)?'support':'fixation';}checkpoint();setTool('select');showInspectorTab('structure');fit();camera.position.copy(orbit.target).add(new THREE.Vector3(0,110,120));orbit.update();$('#plateStatus').textContent='Exemplo ilustrativo criado. Clique em Gerar prévia.';$('#footerState').textContent='9 pinos no exemplo · prévia pronta para gerar';$('#footerState').classList.remove('warning');toast('Nove pontos de exemplo criados. Ajuste as medidas e gere a prévia.');};
-function stateSnapshot(){return JSON.stringify({epoch,curveEdits,localReliefMm,localReliefSpan,pins:pins.map(p=>({number:p.userData.number,length:p.userData.length,diameter:p.userData.diameter||2.4,screwType:p.userData.screwType||'BMF24',screwPreset:p.userData.screwPreset||'custom',screwCatalogCode:p.userData.screwCatalogCode||null,jaw:p.userData.jaw,role:p.userData.role||'fixation',heightOffset:p.userData.heightOffset||0,prostheticConnector:p.userData.prostheticConnector?{...p.userData.prostheticConnector}:null,normalOverride:p.userData.normalOverride||null,basePosition:(p.userData.basePosition instanceof THREE.Vector3?p.userData.basePosition:p.position).toArray(),position:p.position.toArray(),quaternion:p.quaternion.toArray()})),parameters:Object.fromEntries(inputIds.map(id=>[id,$('#'+id).value])),placementMm:platePlacement.toArray()});}
+function stateSnapshot(){return JSON.stringify({epoch,curveEdits,localReliefMm,localReliefSpan,pins:pins.map(p=>({number:p.userData.number,length:p.userData.length,diameter:p.userData.diameter||2.4,screwType:p.userData.screwType||'BMF24',screwPreset:p.userData.screwPreset||'custom',screwCatalogCode:p.userData.screwCatalogCode||null,jaw:p.userData.jaw,role:p.userData.role||'fixation',heightOffset:p.userData.heightOffset||0,prostheticConnector:p.userData.prostheticConnector?{...p.userData.prostheticConnector}:null,normalOverride:p.userData.normalOverride||null,basePosition:(p.userData.basePosition instanceof THREE.Vector3?p.userData.basePosition:p.position).toArray(),position:p.position.toArray(),quaternion:p.quaternion.toArray()})),miniPillars:miniPillars.map(item=>({...item})),parameters:Object.fromEntries(inputIds.map(id=>{const control=$('#'+id);return [id,control.type==='checkbox'?control.checked:control.value];})),placementMm:platePlacement.toArray()});}
 function checkpoint(){clearTimeout(historyTimer);if(replaying||surfaceDrag||transform.dragging)return;const state=stateSnapshot();if(undoIndex>=0&&JSON.parse(undoStates[undoIndex]).epoch!==epoch){undoStates=[];undoIndex=-1;}if(undoStates[undoIndex]===state)return;undoStates=undoStates.slice(0,undoIndex+1);undoStates.push(state);if(undoStates.length>50)undoStates.shift();undoIndex=undoStates.length-1;historyButtons();}
 function historyButtons(){$('#undoBtn').disabled=undoIndex<=0;$('#redoBtn').disabled=undoIndex>=undoStates.length-1;}
-function restoreHistory(delta){if(surfaceDrag)return;checkpoint();const next=undoIndex+delta;if(next<0||next>=undoStates.length)return;const state=JSON.parse(undoStates[next]);if(state.epoch!==epoch)return;const curveChanged=JSON.stringify(curveEdits)!==JSON.stringify(state.curveEdits??{});const rebuildCurve=curveChanged&&Boolean(plate||!$('#cancelBuild').disabled);if(rebuildCurve&&!$('#cancelBuild').disabled)cancelCalculation('Recalculando a curva…');curveEdits=state.curveEdits??{};localReliefMm=Number(state.localReliefMm)||0;localReliefSpan=Number(state.localReliefSpan)||localReliefSpan;replaying=true;transform.detach();selected=null;for(const p of pins){p.parent.remove(p);disposeObject(p);}pins=[];for(const p of state.pins){const g=new THREE.Group();g.userData={number:p.number,length:p.length,diameter:p.diameter||2.4,screwType:p.screwType||'BMF24',screwPreset:p.screwPreset||'custom',screwCatalogCode:p.screwCatalogCode||null,jaw:p.jaw,role:p.role,heightOffset:p.heightOffset||0,prostheticConnector:p.prostheticConnector?{...p.prostheticConnector}:null,normalOverride:p.normalOverride||null,basePosition:new THREE.Vector3().fromArray(p.basePosition||p.position)};g.position.fromArray(p.position);g.quaternion.fromArray(p.quaternion);applyPinHeight(g);(p.jaw==='lower'?lower:upper).add(g);pins.push(g);pinGeometry(g);}serial=Math.max(0,...pins.map(p=>p.userData.number));for(const [id,v]of Object.entries(state.parameters))$('#'+id).value=v;syncDimensionControls();syncCurveControls();platePlacement.fromArray(state.placementMm||[0,0,0]);setPlateTranslation();undoIndex=next;setTool('select');selectPin(pins.at(-1)||null);if(rebuildCurve){$('#exportPlate').disabled=$('#exportReport').disabled=$('#exportProtocol').disabled=true;scheduleLiveBuild();}else{checkPlate();if(plate)validatePlatePlacement();}syncPlateControls();layers();replaying=false;historyButtons();}
+function restoreHistory(delta){if(surfaceDrag)return;checkpoint();const next=undoIndex+delta;if(next<0||next>=undoStates.length)return;const state=JSON.parse(undoStates[next]);if(state.epoch!==epoch)return;const curveChanged=JSON.stringify(curveEdits)!==JSON.stringify(state.curveEdits??{});const pillarsChanged=JSON.stringify(miniPillars)!==JSON.stringify(state.miniPillars??[]);const pinsChanged=JSON.stringify(pins.map(pin=>pin.userData.number))!==JSON.stringify((state.pins||[]).map(pin=>pin.number));const rebuildCurve=(curveChanged||pillarsChanged||pinsChanged)&&Boolean(plate||!$('#cancelBuild').disabled);if(rebuildCurve&&!$('#cancelBuild').disabled)cancelCalculation('Recalculando a curva…');curveEdits=state.curveEdits??{};localReliefMm=Number(state.localReliefMm)||0;localReliefSpan=state.localReliefSpan==null?null:Number(state.localReliefSpan);replaying=true;transform.detach();selected=null;for(const p of pins){p.parent.remove(p);disposeObject(p);}pins=[];miniPillars=(state.miniPillars||[]).map(item=>({...item}));miniPillarSerial=Math.max(0,...miniPillars.map(item=>item.id));selectedMiniPillar=null;for(const p of state.pins){const g=new THREE.Group();g.userData={number:p.number,length:p.length,diameter:p.diameter||2.4,screwType:p.screwType||'BMF24',screwPreset:p.screwPreset||'custom',screwCatalogCode:p.screwCatalogCode||null,jaw:p.jaw,role:p.role,heightOffset:p.heightOffset||0,prostheticConnector:p.prostheticConnector?{...p.prostheticConnector}:null,normalOverride:p.normalOverride||null,basePosition:new THREE.Vector3().fromArray(p.basePosition||p.position)};g.position.fromArray(p.position);g.quaternion.fromArray(p.quaternion);applyPinHeight(g);(p.jaw==='lower'?lower:upper).add(g);pins.push(g);pinGeometry(g);}serial=Math.max(0,...pins.map(p=>p.userData.number));for(const [id,v]of Object.entries(state.parameters))$('#'+id).value=v;syncDimensionControls();syncCurveControls();platePlacement.fromArray(state.placementMm||[0,0,0]);setPlateTranslation();refreshMiniPillarMarkers();refreshMiniPillarList();undoIndex=next;setTool('select');selectPin(pins.at(-1)||null);if(rebuildCurve){$('#exportPlate').disabled=$('#exportReport').disabled=$('#exportProtocol').disabled=true;if(plate)scheduleLiveBuild();else if(pins.filter(pin=>pin.userData.jaw===$('#plateJaw').value).length>=2)startBuild({live:true});}else{checkPlate();if(plate)validatePlatePlacement();}syncPlateControls();layers();replaying=false;historyButtons();}
 $('#undoBtn').onclick=()=>restoreHistory(-1);$('#redoBtn').onclick=()=>restoreHistory(1);
 document.addEventListener('click',e=>{if(!e.target.closest('#undoBtn,#redoBtn'))setTimeout(checkpoint,0);});
 document.addEventListener('change',()=>setTimeout(checkpoint,0));
 document.addEventListener('input',()=>{clearTimeout(historyTimer);historyTimer=setTimeout(checkpoint,300);});
-transform.addEventListener('mouseUp',()=>setTimeout(()=>{if(plate&&tool==='plateMove')validatePlatePlacement();if(plate&&selected&&['move','rotate'].includes(tool)){checkPlate();scheduleLiveBuild();}checkpoint();},0));
-setInterval(()=>{checkPlate();syncQuickBuild();if(!pins.length&&undoIndex<0)checkpoint();$('#pointRole').disabled=!selected;if(selected&&document.activeElement!==$('#pointRole'))$('#pointRole').value=selected.userData.role||'fixation';if($('#exportStudyPlate'))$('#exportStudyPlate').disabled=!plate||!buildReport||!$('#cancelBuild').disabled;},250);
+transform.addEventListener('mouseUp',()=>setTimeout(()=>{
+  if(['miniPillarRotate','rotate'].includes(tool)&&selectedMiniPillar&&!selected&&transform.object?.userData?.miniPillarId===selectedMiniPillar.id){
+    selectedMiniPillar.normal=new THREE.Vector3(0,1,0).applyQuaternion(transform.object.quaternion).normalize().toArray();
+    selectedMiniPillar.previewPosition=null;selectedMiniPillar.previewNormal=null;
+    markMiniPillarsPending();setTool('select');toast(`Mini pilar ${selectedMiniPillar.id} girado. Gere a estrutura para acompanhar a nova orientação.`);
+  }
+  if(plate&&tool==='plateMove')validatePlatePlacement();
+  if(plate&&selected&&['move','rotate'].includes(tool)){checkPlate();scheduleLiveBuild();}
+  checkpoint();
+},0));
+setInterval(()=>{checkPlate();syncQuickBuild();if(!pins.length&&undoIndex<0)checkpoint();$('#pointRole').disabled=!selected;if(selected&&document.activeElement!==$('#pointRole'))$('#pointRole').value=selected.userData.role||'fixation';if($('#exportStudyPlate'))$('#exportStudyPlate').disabled=!plate||!buildReport||signature()!==plateSignature||!$('#cancelBuild').disabled;},250);
+window.addEventListener('intraoral-scan-ready',updateGingivaThicknessStatus);
+window.addEventListener('exo-dicom-thickness-reference-ready',updateGingivaThicknessStatus);
 function animate(){
   requestAnimationFrame(animate);
   orbit.update();
@@ -1069,7 +1416,7 @@ structureInput=function(){const input=structureInputFlushBase();input.offset=Mat
 const applyFlushMapBase=applyPlateDistanceMap;
 applyPlateDistanceMap=function(){if(!plate||!buildReport)return;const ref=surfaceReferenceByJaw[buildReport.jaw],placement=platePlacement.toArray(),cachedPosition=plate.userData.distanceMapPlacement;if(!ref?.count){buildReport.lastDistanceMap=null;plate.material.vertexColors=false;plate.material.color.setHex(0x59636d);plate.material.needsUpdate=true;removeContactOverlay();return;}let dm;if(plate.userData.distanceMap&&cachedPosition?.every((value,i)=>Math.abs(value-placement[i])<1e-9)){dm=plate.userData.distanceMap;}else{if(!plate.geometry.attributes.normal)plate.geometry.computeVertexNormals();const jawPins=pins.filter(p=>p.userData.jaw===buildReport.jaw).map(p=>({position:p.position.toArray(),normal:effectivePinNormal(p,ref).toArray()}));const aligned=alignSurfaceNormalsToPins(ref,jawPins);dm=computeVertexDistanceMap(plate.geometry.attributes.position.array,aligned,placement,plate.geometry.attributes.normal?.array);plate.userData.distanceMap=dm;plate.userData.distanceContactMask=dm.contactMask;plate.userData.distanceMapPlacement=[...placement];}buildReport.lastDistanceMap={minDistanceMm:dm.minDistanceMm,worstPoint:dm.worstPoint,counts:dm.counts,contactMask:dm.contactMask};plate.geometry.deleteAttribute('color');plate.material.vertexColors=false;plate.material.color.setHex(0x59636d);plate.material.needsUpdate=true;updateContactOverlay(dm.contactMask);}
 const validateFlushBase=validatePlatePlacementBase;
-validatePlatePlacement=function(note=''){if(transform.dragging||!plate||!buildReport)return;const ref=surfaceReferenceByJaw[buildReport.jaw],jawPins=pins.filter(p=>p.userData.jaw===buildReport.jaw).map(p=>({position:p.position.toArray(),normal:effectivePinNormal(p,ref).toArray()}));if(ref?.count){const aligned=alignSurfaceNormalsToPins(ref,jawPins);buildReport.surfaceClearanceMm=signedSurfaceClearance(plate.geometry.attributes.position.array,aligned,400,platePlacement.toArray());buildReport.surfaceClearanceWarning=buildReport.surfaceClearanceMm < -MAX_GINGIVA_PENETRATION_MM;}applyPlateDistanceMap();const dm=buildReport.lastDistanceMap,minimum=Number.isFinite(dm?.minDistanceMm)?dm.minDistanceMm:(buildReport.surfaceClearanceMm??Infinity),depth=Math.max(0,-minimum),hasReference=Boolean(ref?.count),penetration=hasReference&&minimum < -MAX_GINGIVA_PENETRATION_MM;const point=dm?.worstPoint||buildReport.surfaceCrossingPoint;const originPin=point?nearestPinToPoint(point,buildReport.jaw):null;const origin=`Arcada ${buildReport.jaw==='upper'?'superior':'inferior'}${originPin?` · ponto crítico próximo ao Pino ${originPin.userData.number}`:''}. `;buildReport.clearance={verified:hasReference&&!penetration,warning:penetration||!hasReference,reason:penetration?`Invasão estimada da superfície: ${depth.toFixed(3)} mm.`:hasReference?'Nenhuma invasão acima de 0,05 mm detectada pela amostragem.':'Superfície de referência indisponível; invasão não avaliada.',sampledVertices:400,minDistanceMm:minimum};const box=$('#buildGuidance');if(penetration){if(point)showContactMarker(buildReport.jaw,point);$('#exportPlate').disabled=true;$('#exportPlate').textContent='Baixar STL de estudo';box.className='help issue';box.setAttribute('role','alert');renderClashGuidance(box,origin+note,true,buildReport.clearance);$('#footerState').textContent='Folga não liberada · corrija o contato';$('#footerState').classList.add('warning');}else{removeContactMarker();$('#exportPlate').disabled=!hasReference;$('#exportPlate').textContent='Baixar STL de estudo';box.className=hasReference?'help ready':'help issue';box.setAttribute('role',hasReference?'status':'alert');box.textContent=hasReference?origin+note+'Nenhuma invasão acima de 0,05 mm foi detectada pela amostragem. Confira o corte 2D.':origin+'A prévia foi gerada, mas a superfície anatômica não está disponível para medir a invasão. Revise antes de fabricar.';$('#footerState').textContent=hasReference?'Prévia gerada · confira o corte 2D':'Prévia gerada com verificação incompleta';$('#footerState').classList.toggle('warning',!hasReference);}if($('#exportReport'))$('#exportReport').disabled=false;if($('#exportProtocol'))$('#exportProtocol').disabled=false;syncPlateControls();syncFlushControls();}
+validatePlatePlacement=function(note=''){if(transform.dragging||!plate||!buildReport)return;const ref=surfaceReferenceByJaw[buildReport.jaw],jawPins=pins.filter(p=>p.userData.jaw===buildReport.jaw).map(p=>({position:p.position.toArray(),normal:effectivePinNormal(p,ref).toArray()}));const fit=plate.userData.fitMesh,placement=platePlacement.toArray();if(fit&&ref?.triangles?.length&&(!fit.placement||fit.placement.some((value,i)=>Math.abs(value-placement[i])>1e-9))){fit.crossing=createSurfaceProjector(ref.triangles)?.firstCrossing(fit.vertices,fit.indices,placement)??null;fit.placement=placement;}if(fit)buildReport.surfaceCrossingPoint=fit.crossing??null;if(ref?.count){const aligned=alignSurfaceNormalsToPins(ref,jawPins);buildReport.surfaceClearanceMm=signedSurfaceClearance(plate.geometry.attributes.position.array,aligned,400,platePlacement.toArray());buildReport.surfaceClearanceWarning=buildReport.surfaceClearanceMm < -MAX_GINGIVA_PENETRATION_MM;}applyPlateDistanceMap();const dm=buildReport.lastDistanceMap,minimum=Number.isFinite(dm?.minDistanceMm)?dm.minDistanceMm:(buildReport.surfaceClearanceMm??Infinity),depth=Math.max(0,-minimum),hasReference=Boolean(ref?.count),penetration=hasReference&&(minimum < -MAX_GINGIVA_PENETRATION_MM||Boolean(buildReport.surfaceCrossingPoint));const point=buildReport.surfaceCrossingPoint||dm?.worstPoint;const originPin=point?nearestPinToPoint(point,buildReport.jaw):null;const origin=`Arcada ${buildReport.jaw==='upper'?'superior':'inferior'}${originPin?` · ponto crítico próximo ao Pino ${originPin.userData.number}`:''}. `;buildReport.clearance={verified:hasReference&&!penetration,warning:penetration||!hasReference,reason:penetration?(buildReport.surfaceCrossingPoint?`A estrutura cruza a superfície da gengiva no ponto marcado. Folga amostrada: ${minimum.toFixed(3)} mm.`:`Invasão estimada da superfície: ${depth.toFixed(3)} mm.`):hasReference?'Nenhuma invasão acima de 0,05 mm detectada pela amostragem.':'Superfície de referência indisponível; invasão não avaliada.',sampledVertices:400,minDistanceMm:minimum};const box=$('#buildGuidance');if(penetration){if(point)showContactMarker(buildReport.jaw,point);$('#exportPlate').disabled=true;$('#exportPlate').textContent='Baixar STL de estudo';box.className='help issue';box.setAttribute('role','alert');renderClashGuidance(box,origin+note,true,buildReport.clearance);$('#footerState').textContent='Folga não liberada · corrija o contato';$('#footerState').classList.add('warning');}else{removeContactMarker();$('#exportPlate').disabled=!hasReference||signature()!==plateSignature;$('#exportPlate').textContent='Baixar STL de estudo';box.className=hasReference?'help ready':'help issue';box.setAttribute('role',hasReference?'status':'alert');box.textContent=hasReference?origin+note+'Nenhuma invasão acima de 0,05 mm foi detectada pela amostragem. Confira o corte 2D.':origin+'A prévia foi gerada, mas a superfície anatômica não está disponível para medir a invasão. Revise antes de fabricar.';$('#footerState').textContent=hasReference?'Prévia gerada · confira o corte 2D':'Prévia gerada com verificação incompleta';$('#footerState').classList.toggle('warning',!hasReference);}if($('#exportReport'))$('#exportReport').disabled=signature()!==plateSignature;if($('#exportProtocol'))$('#exportProtocol').disabled=signature()!==plateSignature;syncPlateControls();syncFlushControls();}
 const importFlushBase=importSTL;
 importSTL=async file=>{await importFlushBase(file);if(file){$('#plateOffset').value='0';syncFlushControls();}};
 // Binary STL has no unit field. The project keeps the existing mm convention
@@ -1096,6 +1443,7 @@ validatePlatePlacement=function(note=''){
     $('#buildPlate').disabled=false;
     $('#buildPlate').textContent='Atualizar prévia';
   }
+  if($('#exportReviewPackage'))$('#exportReviewPackage').disabled=!plate||!buildReport;
 };
 
 // Tornar o erro de contato acionável: o dentista não precisa procurar a origem

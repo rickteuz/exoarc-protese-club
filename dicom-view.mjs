@@ -9,6 +9,7 @@ import {createDicomWorkbench} from './dicom-workbench.mjs?v=2';
 import {findDicomSurface,setObjectWorldMatrix,rigidMatrix,relativePoses,relativePosesMatch,spatialRecordMatches} from './dicom-registration.mjs';
 import {voxelSampleMesh,transformPoint} from './dicom-auto-registration.mjs';
 import {physicalPointsToLayerPoints,markingSegments} from './dicom-markings.mjs';
+import {isBoneThicknessSegment} from './gingiva-thickness.mjs';
 import {isNerveSegment} from './dicom-seg.mjs';
 
 const dialog=document.querySelector('#dicomExam');
@@ -219,20 +220,30 @@ let automaticAlignment=null,autoAlignmentJob=null,autoAlignmentSerial=0,autoAtte
 function cancelAutomaticAlignment(){autoAlignmentSerial++;autoAlignmentJob=null;if(autoAlignButton)autoAlignButton.disabled=false;}
 function automaticKey(){return volume?.seriesInstanceUid+'|'+(scanFingerprints||[]).map(f=>f.sha256).join('|');}
 function autoSource(){
-  const api=window.protese3D,entries=api.getIntraoralLayerObjects();
-  const upper=entries.find(e=>/maxillary|maxilar|arcada.?superior/i.test(e.name)),lower=entries.find(e=>/mandibular|arcada.?inferior/i.test(e.name));
-  if(!upper||!lower)return null;
+  const api=window.protese3D,entries=(api?.getIntraoralLayerObjects?.()||[]).filter(entry=>entry.object?.geometry?.attributes?.position&&entry.object.visible!==false&&entry.object.geometry.attributes.position.count>20);
+  if(!entries.length)return null;
   api.scene.updateMatrixWorld(true);const root=api.getIntraoralRoot(),inverse=root.matrixWorld.clone().invert();
   const localMatrix=entry=>inverse.clone().multiply(entry.object.matrixWorld);
   const localCenter=entry=>{entry.object.geometry.computeBoundingBox();return entry.object.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(localMatrix(entry));};
-  const up=localCenter(upper).sub(localCenter(lower));if(up.length()<2)return null;
-  const matrix=localMatrix(upper).toArray();
-  const all=voxelSampleMesh(upper.object.geometry.attributes.position.array).map(p=>transformPoint(p,matrix));
-  const projections=all.map(p=>p.reduce((sum,n,i)=>sum+n*up.getComponent(i),0)).sort((a,b)=>a-b),limit=projections[Math.floor(projections.length*.5)];
-  const points=all.filter(p=>p.reduce((sum,n,i)=>sum+n*up.getComponent(i),0)<=limit);
+  const upper=entries.find(e=>/maxillary|maxilar|arcada.?superior/i.test(e.name)||e.role==='upper');
+  const lower=entries.find(e=>/mandibular|mandibula|arcada.?inferior/i.test(e.name)||e.role==='lower');
+  const ordered=upper&&lower?[upper,lower]:entries;
+  const groups=ordered.map(entry=>{const matrix=localMatrix(entry);return {entry,matrix,points:voxelSampleMesh(entry.object.geometry.attributes.position.array).map(point=>transformPoint(point,matrix.toArray()))};});
+  let up=null,selected=groups;
+  if(upper&&lower){
+    up=localCenter(upper).sub(localCenter(lower));
+    if(up.length()<2)return null;
+    const upperGroup=groups.find(group=>group.entry===upper);
+    const all=upperGroup.points;
+    const projections=all.map(p=>p.reduce((sum,n,i)=>sum+n*up.getComponent(i),0)).sort((a,b)=>a-b),limit=projections[Math.floor(projections.length*.5)];
+    upperGroup.points=all.filter(p=>p.reduce((sum,n,i)=>sum+n*up.getComponent(i),0)<=limit);
+    selected=[upperGroup];
+  }
+  const points=voxelSampleMesh(selected.flatMap(group=>group.points.flat()),{cell:.8,maxPoints:6000});
+  if(points.length<100)return null;
   const spans=[0,1,2].map(i=>Math.max(...points.map(p=>p[i]))-Math.min(...points.map(p=>p[i]))).sort((a,b)=>b-a);
-  if(spans[0]<25||spans[0]>120||spans[2]>45||points.length<100)return null;
-  return {points,up:up.toArray(),name:upper.name,selection:'STL superior identificado pelo nome; metade da superfície voltada à arcada oposta'};
+  if(spans[0]<25||spans[0]>160||spans[2]>60)return null;
+  return {points,up:up?.toArray()||null,name:upper?.name||entries[0].name,selection:up?'STL superior/inferior identificado; metade da superfície superior usada como referência':'STLs visíveis usados como referência; orientação automática sem eixo presumido — confirme por pontos antes de medir'};
 }
 function maybeStartAutomaticAlignment(force=false){
   const api=window.protese3D;
@@ -244,7 +255,7 @@ function maybeStartAutomaticAlignment(force=false){
   const alignmentId=++autoAlignmentSerial;
   autoAlignmentJob={id:alignmentId,key,baseline:api.getIntraoralWorldMatrix(),dicomWorld:preview.mesh.matrixWorld.toArray(),relativePoses:relativePoses(preview.mesh,api.getIntraoralLayerObjects()),source:source.name,selection:source.selection};
   setRegistrationStatus('Calculando proposta de encaixe dos STLs no DICOM a partir das superfícies reais…');syncLayerControls();
-  worker.postMessage({id:request,alignmentId,align:true,seriesIndex:activeArchiveSeries,source:source.points,sourceUp:source.up,targetUp:volume.directions.map(axis=>axis[2])});
+  worker.postMessage({id:request,alignmentId,align:true,seriesIndex:activeArchiveSeries,source:source.points,sourceUp:source.up,targetUp:source.up?volume.directions.map(axis=>axis[2]):null});
 }
 function receiveAutomaticAlignment(data){
   const api=window.protese3D,job=autoAlignmentJob;
@@ -763,23 +774,31 @@ function createDicomSegmentationLayers(){
   const [width,height,depth]=volume.dimensions;
   segmentationSegments=segments.map((segment,index)=>{
     const nerve=isNerveSegment(segment.label);
-    const positions=[];let setBits=0;
+    const positions=[];const boundaryPositions=[];let setBits=0;
     for(let i=0;i<segment.mask.length;i++)if(segment.mask[i])setBits++;
     const stride=Math.max(1,Math.ceil(Math.cbrt(setBits/250000)));
     for(let z=0;z<depth;z+=stride)for(let y=0;y<height;y+=stride)for(let x=0;x<width;x+=stride){
-      if(segment.mask[(z*height+y)*width+x])positions.push(...voxelToDicomLayerPosition([x,y,z],volume.dimensions,volume.spacing));
+      if(!segment.mask[(z*height+y)*width+x])continue;
+      const position=voxelToDicomLayerPosition([x,y,z],volume.dimensions,volume.spacing);
+      positions.push(...position);
+      const boundary=[[-1,0,0],[1,0,0],[0,-1,0],[0,1,0],[0,0,-1],[0,0,1]].some(([dx,dy,dz])=>{
+        const nx=x+dx*stride,ny=y+dy*stride,nz=z+dz*stride;
+        return nx<0||ny<0||nz<0||nx>=width||ny>=height||nz>=depth||!segment.mask[(nz*height+ny)*width+nx];
+      });
+      if(boundary)boundaryPositions.push(...position);
     }
     const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
     const material=new THREE.PointsMaterial({color:nerve?0x3dd6b3:0x8aa9ff,size:Math.max(...volume.spacing)*1.3,sizeAttenuation:false,transparent:true,opacity:1,depthWrite:false});
     const points=new THREE.Points(geometry,material);points.name=`dicom-seg-${segment.number}-${index}`;points.renderOrder=12;points.frustumCulled=false;points.userData={dicomSegmentation:true,segmentNumber:segment.number,label:segment.label,isNerve:nerve,algorithmType:segment.algorithmType||null,algorithmName:segment.algorithmName||null,mappedFrames:segment.mappedFrames||0,voxelCount:setBits,reviewRequired:true};
     segmentationGroup.add(points);
-    return {...segment,nerve,voxelCount:setBits,points};
+    return {...segment,nerve,voxelCount:setBits,boundaryPositions,points};
   });
   const nerveCount=segmentationSegments.filter(segment=>segment.nerve).length;
   nerveLayerToggle.checked=nerveCount>0||nervePoints.length>1;
   nerveLayerToggle.closest('label').querySelector('span').textContent=nerveCount?`Nervo/canal · DICOM SEG (${nerveCount})`:nervePoints.length>1?`Traçado manual · ${nervePoints.length} pontos`:'Traçado manual · sem pontos';
   segmentationGroup.visible=layerDisplay.segmentationVisible;
   syncDicomLayerVisibility();
+  window.dispatchEvent(new Event('exo-dicom-thickness-reference-ready'));
 }
 function setRegistrationStatus(message,state=''){
   registrationStatus.textContent=message;
@@ -787,6 +806,7 @@ function setRegistrationStatus(message,state=''){
   const instructions=document.querySelector('#dicomRegistrationInstructions');if(instructions)instructions.textContent=registrationGuide.textContent;
   if(registerConfirm)registerConfirm.hidden=registration?.step!=='review';
   if(state)registrationStatus.dataset.state=state;else delete registrationStatus.dataset.state;
+  window.dispatchEvent(new Event('exo-dicom-thickness-reference-ready'));
 }
 function updatePatientMatchStatus(){
   if(!patientMatchStatus)return;
@@ -1117,7 +1137,40 @@ function tryRestoreSpatialState(){
   finally{restoringSpatialState=false;}
   maybeStartAutomaticAlignment();
 }
-window.exoDicomPersistence={openArchive,getArchiveFile:()=>activeArchiveFile,getArchiveObjectPath:()=>activeArchiveObjectPath,getSeriesIndex:()=>activeArchiveSeries,getSpatialState,restoreSpatialState,isRestoring:()=>restoringSpatialState};
+function getThicknessReferences(){
+  if(!preview?.mesh||!volume)return [];
+  preview.mesh.updateWorldMatrix(true,true);
+  // A proposta automática ainda precisa ser conferida pelo profissional; só
+  // o registro confirmado por pontos libera a medição como dado utilizável.
+  const registrationConfirmed=Boolean(lastRegistration);
+  const segmented=segmentationSegments.filter(segment=>isBoneThicknessSegment(segment.label)&&segment.boundaryPositions?.length).map(segment=>{
+    const positions=new Float32Array(segment.boundaryPositions.length);
+    const point=new THREE.Vector3();
+    for(let index=0;index<segment.boundaryPositions.length;index+=3){
+      point.set(segment.boundaryPositions[index],segment.boundaryPositions[index+1],segment.boundaryPositions[index+2]).applyMatrix4(preview.mesh.matrixWorld);
+      positions[index]=point.x;positions[index+1]=point.y;positions[index+2]=point.z;
+    }
+    return {number:segment.number,label:segment.label,positions,voxelSpacingMm:volume.spacing.slice(),mappedFrames:segment.mappedFrames||0,registrationConfirmed,source:'DICOM SEG'};
+  });
+  if(segmented.length)return segmented;
+  // Fallback uses the actual primary isosurface rendered from the DICOM
+  // intensities. It is not an anatomical classification and is deliberately
+  // exposed as a derived threshold source in the report/UI.
+  let surface=null;
+  preview.mesh.traverse(node=>{if(!surface&&node.userData?.dicomSurface&&node.geometry?.attributes?.position?.count)surface=node;});
+  const attribute=surface?.geometry?.attributes?.position;
+  if(!surface||!attribute?.count)return [];
+  surface.updateWorldMatrix(true,false);
+  const stride=Math.max(1,Math.ceil(attribute.count/12000));
+  const positions=new Float32Array(Math.ceil(attribute.count/stride)*3),point=new THREE.Vector3();
+  let offset=0;
+  for(let index=0;index<attribute.count;index+=stride){
+    point.fromBufferAttribute(attribute,index).applyMatrix4(surface.matrixWorld);
+    positions[offset++]=point.x;positions[offset++]=point.y;positions[offset++]=point.z;
+  }
+  return [{number:null,label:'Contorno ósseo derivado do DICOM',positions:positions.slice(0,offset),voxelSpacingMm:volume.spacing.slice(),mappedFrames:0,registrationConfirmed,source:'DICOM derivado por limiar',thresholdHu:Number.isFinite(surface.userData.thresholdHu)?surface.userData.thresholdHu:650}];
+}
+window.exoDicomPersistence={openArchive,getArchiveFile:()=>activeArchiveFile,getArchiveObjectPath:()=>activeArchiveObjectPath,getSeriesIndex:()=>activeArchiveSeries,getSpatialState,restoreSpatialState,isRestoring:()=>restoringSpatialState,getThicknessReferences};
 async function openCombinedFiles(files){
   if(!files.length)return;
   activateStage();

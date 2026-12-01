@@ -200,7 +200,8 @@ html:not([data-theme="light"]) .brand-logo{filter:grayscale(1) brightness(0) inv
 .height-actions .input-with-unit{min-width:0}.height-actions .input-with-unit input{text-align:center}.height-control input[type=range]{margin-top:10px}.height-control .range-ends{display:grid;grid-template-columns:1fr 1fr 1fr}.height-control .range-ends span:nth-child(2){text-align:center}.height-control .range-ends span:last-child{text-align:right}
 
 .structure-placement{display:grid;gap:10px}.structure-placement .text-button{width:max-content;padding:0}.structure-placement .secondary-button.active{border-color:var(--accent);background:var(--accent-soft);color:#fff}
-.geometry-status{padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.04);color:var(--muted);font-size:12px;line-height:1.5}
+.geometry-status{padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.04);color:var(--muted);font-size:12px;line-height:1.5}.geometry-status.review{border-color:rgba(229,169,59,.45);color:var(--warning)}.geometry-status.warning{border-color:rgba(255,90,54,.55);color:#ffb3a5}
+.gingiva-thickness-quick-card{margin:0 16px 12px;padding:12px 13px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.045);color:var(--muted);font-size:12px;line-height:1.45}.gingiva-thickness-quick-card.is-available{border-color:rgba(229,169,59,.55)}.gingiva-thickness-quick-card.is-warning{border-color:rgba(255,90,54,.5)}.gingiva-thickness-quick-head{display:flex;justify-content:space-between;gap:12px;align-items:center;color:var(--ink);font-size:13px}.gingiva-thickness-quick-head span{font-variant-numeric:tabular-nums;color:var(--muted);font-size:11px}.gingiva-thickness-quick-card p{margin:6px 0 0}
 .structure-panel .issue{border:1px solid rgba(224,86,75,.45);background:var(--danger-soft);color:#ffb3ad;border-radius:12px;padding:12px}
 .structure-panel .ready{border:1px solid rgba(46,199,115,.4);background:rgba(46,199,115,.12);color:#9bf0be;border-radius:12px;padding:12px}
 .structure-panel #buildGuidance{font-size:12px;line-height:1.5}.structure-panel #buildGuidance strong{display:block;margin-bottom:4px;font-size:13px}.structure-panel #buildGuidance p{margin:0 0 8px}
@@ -405,6 +406,15 @@ body,.app-shell,.workspace,.sidebar,.left-panel,.right-panel,.viewport-wrap,.vie
 .prosthetic-connector-editor .help{margin:7px 0 0;font-size:11px}
 .prosthetic-connector-editor .pair-fields{margin-top:10px}
 .prosthetic-connector-editor input{width:100%}
+.prosthetic-connector-editor select{width:100%;min-height:32px}
+.prosthetic-connector-editor .warning-note{color:var(--warning)}
+.mini-pillar-editor{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:rgba(18,8,7,.28)}
+.mini-pillar-editor h3{margin:0 0 6px;font-size:13px}
+.mini-pillar-editor .help{margin:5px 0 9px;font-size:11px}
+.mini-pillar-editor #miniPillarList{max-height:180px;overflow:auto}
+.mini-pillar-editor #miniPillarFields{margin-top:10px}
+.mini-pillar-editor #miniPillarFields .pair-fields{margin:9px 0}
+.mini-pillar-editor #miniPillarFields .secondary-button{margin:3px 4px 3px 0}
 
 /* Shared Exo appearance: porcelain in daylight, the existing wine workspace at night. */
 .theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:6px 10px;white-space:nowrap}
@@ -425,7 +435,7 @@ html[data-theme="light"] .tool:hover,html[data-theme="light"] .side-rail button:
 html[data-theme="light"] .tool.active,html[data-theme="light"] .pill-toggle.active{background:var(--accent-soft);color:var(--accent-dark);border-color:rgba(189,77,38,.3)}
 html[data-theme="light"] .step-guide-kicker{color:var(--accent)}
 html[data-theme="light"] .step-guide strong,html[data-theme="light"] .side-rail button{color:var(--ink)}
-html[data-theme="light"] .dimension-control,html[data-theme="light"] .geometry-status,html[data-theme="light"] .size-hint,html[data-theme="light"] .height-control,html[data-theme="light"] .drop-zone,html[data-theme="light"] .pin-row,html[data-theme="light"] .input-with-unit,html[data-theme="light"] .dimension-value,html[data-theme="light"] .prosthetic-connector-editor{background:rgba(255,255,255,.72);border-color:var(--line);color:var(--ink)}
+html[data-theme="light"] .dimension-control,html[data-theme="light"] .geometry-status,html[data-theme="light"] .size-hint,html[data-theme="light"] .height-control,html[data-theme="light"] .drop-zone,html[data-theme="light"] .pin-row,html[data-theme="light"] .input-with-unit,html[data-theme="light"] .dimension-value,html[data-theme="light"] .prosthetic-connector-editor,html[data-theme="light"] .mini-pillar-editor{background:rgba(255,255,255,.72);border-color:var(--line);color:var(--ink)}
 html[data-theme="light"] input[type=number],html[data-theme="light"] select,html[data-theme="light"] .imported-layer-role{background:var(--surface-input);color:var(--ink);color-scheme:light}
 html[data-theme="light"] select option,html[data-theme="light"] select optgroup,html[data-theme="light"] .imported-layer-role option{background:#fff;color:#30241f}
 html[data-theme="light"] .imported-layer-card{background:#fff;border-color:var(--line)}

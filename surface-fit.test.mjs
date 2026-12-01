@@ -3,6 +3,23 @@ import assert from 'node:assert/strict';
 import { generatePlate } from './plate-geometry.mjs';
 import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
 
+test('raises the contoured bar over a ridge taller than its nominal thickness',async()=>{
+  const xs=[-12,-8,-4,0,4,8,12],zs=[-4,-2,0,2,4];
+  const positions=[],normals=[],triangles=[];
+  for(const z of zs)for(const x of xs){positions.push(x,x===0?3.2:0,z);normals.push(0,1,0);}
+  const point=i=>positions.slice(i*3,i*3+3),stride=xs.length;
+  for(let zi=0;zi<zs.length-1;zi++)for(let xi=0;xi<xs.length-1;xi++){
+    const a=zi*stride+xi,b=a+1,c=a+stride,d=c+1;
+    triangles.push(...point(a),...point(b),...point(d),...point(a),...point(d),...point(c));
+  }
+  const points=[-10,10].map(x=>({position:[x,0,0],normal:[0,1,0],role:'fixation'}));
+  const result=await generatePlate({points,width:4,thickness:1.5,hole:2,offset:.2,
+    supportHeight:0,washerOuter:5,washerHeight:.8,
+    surface:{positions:new Float32Array(positions),normals:new Float32Array(normals),triangles:new Float32Array(triangles)}});
+  assert(result.audit.boundsMm.max[1]>3.2,'the bar top must rise above the gingival ridge');
+  assert.equal(result.surfaceCrossingPoint,null,'the fitted bar must not intersect the supplied gum surface');
+});
+
 test('rejects pins far beyond the coverage of the original scan',async()=>{
   const surface={positions:new Float32Array([-20,0,-10,20,0,-10,-20,0,10,20,0,10]),
     normals:new Float32Array([0,1,0,0,1,0,0,1,0,0,1,0]),
@@ -10,6 +27,29 @@ test('rejects pins far beyond the coverage of the original scan',async()=>{
   const points=[[50,0,-8],[50,0,8]].map(position=>({position,normal:[0,1,0],role:'fixation'}));
   await assert.rejects(()=>generatePlate({points,surface,width:4,thickness:1.5,hole:2,offset:.12,
     supportHeight:0,washerOuter:5,washerHeight:.8}),/fora da área|cobertura/i);
+});
+test('places an independent mini pillar on a bar fitted to the scanned surface',async()=>{
+  const surface={positions:new Float32Array([-20,0,-10,20,0,-10,-20,0,10,20,0,10]),
+    normals:new Float32Array([0,1,0,0,1,0,0,1,0,0,1,0]),
+    triangles:new Float32Array([-20,0,-10,20,0,10,20,0,-10,-20,0,-10,-20,0,10,20,0,10])};
+  const points=[-8,8].map(x=>({position:[x,0,0],normal:[0,1,0],role:'fixation'}));
+  const result=await generatePlate({points,surface,width:4,thickness:1.5,hole:2,offset:.3,supportHeight:0,washerOuter:5,washerHeight:.8,miniPillars:[{id:1,t:.5,height:3,baseDiameter:6,topDiameter:5.4}]});
+  assert.equal(result.components,1);
+  assert.equal(result.miniPillarSeats.length,1);
+  assert(Math.abs(result.miniPillarSeats[0].position[0])<1);
+});
+test('fits the structure through a mini pillar placed away from the original screw path on the STL',async()=>{
+  const surface={positions:new Float32Array([-20,0,-10,20,0,-10,-20,0,10,20,0,10]),
+    normals:new Float32Array([0,1,0,0,1,0,0,1,0,0,1,0]),
+    triangles:new Float32Array([-20,0,-10,20,0,10,20,0,-10,-20,0,-10,-20,0,10,20,0,10])};
+  const points=[-8,8].map(x=>({position:[x,0,0],normal:[0,1,0],role:'fixation'}));
+  const pillar={id:4,position:[0,0,6],normal:[0,1,0],height:3,baseDiameter:6,topDiameter:5.4};
+  const result=await generatePlate({points,surface,surfaceFit:{enabled:true,source:'STL reference surface'},width:4,thickness:1.5,hole:2,offset:.3,supportHeight:0,washerOuter:5,washerHeight:.8,miniPillars:[pillar]});
+  assert.equal(result.components,1);
+  assert.equal(result.screwSeats.length,2);
+  assert.equal(result.miniPillarSeats.length,1);
+  assert(Math.abs(result.miniPillarSeats[0].anchorPosition[2]-6)<.1);
+  assert(result.audit.boundsMm.max[2]>8,'the new route must bend through the placed pillar');
 });
 
 test('keeps a tilted two-pin seat above the scan and rounds its lower rim', async () => {
@@ -83,6 +123,29 @@ test('projects the bar onto the STL surface and adds concentric washers', async 
   assert(result.audit.boundsMm.max[1] > 2.8, 'washer should rise above the bar');
 });
 
+test('reports per-pin STL surface anchors for phase 2 placement', async () => {
+  const points = [-8, 8].map(x => ({position: [x, 0, 0], normal: [0, 1, 0], role: 'fixation'}));
+  const surface = {
+    positions: new Float32Array([-20,0,-10,20,0,-10,-20,0,10,20,0,10]),
+    normals: new Float32Array([0,1,0,0,1,0,0,1,0,0,1,0]),
+    triangles: new Float32Array([-20,0,-10,20,0,10,20,0,-10,-20,0,-10,-20,0,10,20,0,10])
+  };
+  const result = await generatePlate({points, surface, surfaceFit: {enabled: true, source: 'STL reference surface'},
+    width: 4, thickness: 1.5, hole: 2.4, offset: .2, supportHeight: 4, washerOuter: 5, washerHeight: .8});
+  assert.equal(result.surfaceFit.enabled, true);
+  assert.equal(result.surfaceFit.source, 'STL reference surface');
+  assert.equal(result.surfaceFit.anchors.length, 2);
+  assert(result.surfaceFit.anchors.every(anchor => anchor.projectionOffsetMm >= .2));
+  assert(result.surfaceFit.anchors.every(anchor => anchor.normal[1] > .99));
+  assert.equal(result.surfaceFit.clinicallyValidated, false);
+});
+
+test('does not silently generate an STL-fitted structure without its reference surface', async () => {
+  const points = [-8, 8].map(x => ({position: [x, 0, 0], normal: [0, 1, 0], role: 'fixation'}));
+  await assert.rejects(() => generatePlate({points, surfaceFit: {enabled: true, source: 'STL reference surface'},
+    width: 4, thickness: 1.5, hole: 2.4, offset: .2, supportHeight: 0, washerOuter: 5, washerHeight: .8}), /superfície.*STL/i);
+});
+
 test('uses original triangles rather than the decimated cloud and drills tall washers through',async()=>{
  const points=[-8,8].map(x=>({position:[x,0,0],normal:[0,1,0],role:'fixation'}));
  const result=await generatePlate({points,width:5,thickness:1.8,hole:3,offset:.2,supportHeight:0,washerOuter:5,washerHeight:4,
@@ -152,7 +215,7 @@ test('carves underside vao for localized STL bumps with smooth wave-free top and
   assert(Math.abs(r1.audit.boundsMm.max[1]-r0.audit.boundsMm.max[1])<.4,'Screw/bar macro top height should not float away');
 });
 
-test('keeps bar ribbon flat along pin normals without edge-twisting on steep tooth slopes',async()=>{
+test('raises the high side on a steep gingival slope and reports any remaining intersection',async()=>{
   // Ridge with diagonal steep molar slope (triangles tilted ~70 deg laterally along z)
   const positions=[],normals=[],triangles=[];
   const xs=[-12,-6,0,6,12],zs=[-3,-1.2,0,1.2,3];
@@ -178,7 +241,9 @@ test('keeps bar ribbon flat along pin normals without edge-twisting on steep too
       midMaxY=Math.max(midMaxY,result.vertices[i+1]);
     }
   }
-  // Ribbon thickness along Y must stay close to 1.5 mm (no 70-deg edge-on twist) and close to gum
-  assert(midMaxY-midMinY<=2.1,`Expected un-twisted 1.5mm thickness at span, got ${(midMaxY-midMinY).toFixed(2)} mm`);
+  // The total Y range must grow with the sloping gum. A fixed world-Y range
+  // would force the lateral edge through the scan.
+  assert(midMaxY-midMinY>2.1,'the high edge must follow the local gingival height');
+  assert(Array.isArray(result.surfaceCrossingPoint),'a remaining local intersection must be reported for review');
   assert(midMinY<=1.0,`Bar floated too high (${midMinY.toFixed(2)} mm) instead of staying close to ridge`);
 });

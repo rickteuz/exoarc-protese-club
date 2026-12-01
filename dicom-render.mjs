@@ -59,7 +59,7 @@ function samplePreview(data,w,h,d,x,y,z){
   return (c00+(c10-c00)*ty)+((c01+(c11-c01)*ty)-(c00+(c10-c00)*ty))*tz;
 }
 
-function createSurfaceLayer(data,w,h,d,physicalSize,threshold,{color=0xe4d7b4,resolutionLimit=SURFACE_RESOLUTION,maxPolygons=SURFACE_MAX_POLYGONS,softTissue=false}={}){
+function createSurfaceLayer(data,w,h,d,physicalSize,threshold,{color=0xe4d7b4,resolutionLimit=SURFACE_RESOLUTION,maxPolygons=SURFACE_MAX_POLYGONS,softTissue=false,thresholdHu=null}={}){
   const resolution=Math.max(64,Math.min(resolutionLimit,Math.max(w,h,d)));
   const material=new THREE.MeshStandardMaterial({
     color,
@@ -76,6 +76,7 @@ function createSurfaceLayer(data,w,h,d,physicalSize,threshold,{color=0xe4d7b4,re
   surface.frustumCulled=false;
   surface.renderOrder=3;
   surface.userData[softTissue?'dicomSoftTissue':'dicomSurface']=true;
+  if(Number.isFinite(thresholdHu))surface.userData.thresholdHu=thresholdHu;
   const field=surface.field;
   const sx=Math.max(1,w-1),sy=Math.max(1,h-1),sz=Math.max(1,d-1);
   const rx=Math.max(1,resolution-1),ry=rx,rz=rx;
@@ -96,8 +97,9 @@ function createSurfaceLayer(data,w,h,d,physicalSize,threshold,{color=0xe4d7b4,re
     }
   };
   fillField();
-  const update=(nextThreshold)=>{
+  const update=(nextThreshold,nextThresholdHu=thresholdHu)=>{
     surface.isolation=THREE.MathUtils.clamp(nextThreshold,0,1);
+    if(Number.isFinite(nextThresholdHu))surface.userData.thresholdHu=nextThresholdHu;
     surface.update();
     surface.geometry.computeBoundingSphere();
   };
@@ -156,7 +158,7 @@ export function createVolumeLayer(volume){
     entry.surface.scale.fromArray(transform.scale);
     entry.surface.position.fromArray(transform.position);
   };
-  const surfaceLayer=createSurfaceLayer(data,w,h,d,mm,thresholdNorm);
+  const surfaceLayer=createSurfaceLayer(data,w,h,d,mm,thresholdNorm,{thresholdHu:650});
   placeSurface(surfaceLayer);
   surfaceLayer.surface.visible=true;
   let softTissueLayer=null;
@@ -199,7 +201,7 @@ export function createVolumeLayer(volume){
         layer.add(softTissueLayer.surface);
       }
       if(softTissueLayer){
-        if(visible&&softTissueLayer.surface.userData.threshold!==threshold){softTissueLayer.update(THREE.MathUtils.clamp((threshold-DISPLAY_HU_MIN)/(DISPLAY_HU_MAX-DISPLAY_HU_MIN),0,1));softTissueLayer.surface.userData.threshold=threshold;}
+        if(visible&&softTissueLayer.surface.userData.thresholdHu!==threshold){softTissueLayer.update(THREE.MathUtils.clamp((threshold-DISPLAY_HU_MIN)/(DISPLAY_HU_MAX-DISPLAY_HU_MIN),0,1),threshold);softTissueLayer.surface.userData.thresholdHu=threshold;}
         softTissueLayer.surface.visible=Boolean(visible);
         softTissueLayer.material.opacity=THREE.MathUtils.clamp(opacity,0,1);
         softTissueLayer.material.needsUpdate=true;
@@ -211,7 +213,7 @@ export function createVolumeLayer(volume){
       uniforms.u_clim.value.set(Math.max(0,normalized-.04),Math.min(1,normalized+.48));
       uniforms.u_renderstyle.value=mode==='mip'?0:1;
       material.needsUpdate=true;
-      surfaceLayer.update(normalized);
+      surfaceLayer.update(normalized,threshold);
       surfaceLayer.surface.visible=mode!=='mip';
       mesh.visible=mode==='mip';
     },

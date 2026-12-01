@@ -10,6 +10,10 @@ Este projeto é uma ferramenta de planejamento e visualização. Ele não substi
 
 DICOM/STL de pacientes, identificadores, credenciais e segredos não pertencem ao GitHub. Use arquivos locais ou o armazenamento clínico configurado no ambiente; nunca commite `.env.local`, `service_role`, tokens, dumps ou dados identificáveis.
 
+### Espessura digital da gengiva
+
+Quando o caso contém uma camada STL explicitamente classificada como `Gengiva` e uma segmentação óssea DICOM SEG alinhada e confirmada, o editor calcula uma estimativa da espessura entre as superfícies. A estimativa usa pontos de fronteira dos voxels do DICOM SEG e amostras da superfície STL, informa cobertura e incertezas e é incluída no relatório/manifesto de revisão. Sem esses dados reais, o resultado permanece **indisponível**; nenhuma anatomia é criada ou inferida.
+
 Consulte também [`SECURITY.md`](SECURITY.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) e o índice de [`docs/`](docs/README.md).
 
 ## Requisitos
@@ -107,10 +111,23 @@ Para operar e alterar o sistema, siga os runbooks [`docs/OPERATIONS.md`](docs/OP
 2. Confirme a unidade do STL e identifique as camadas anatômicas disponíveis.
 3. Abra o DICOM, confira cortes axial/coronal/sagital e use marcações somente quando a referência estiver visível.
 4. Selecione pontos, configure pinos, largura, espessura, furos, arruelas e apoios.
-5. Gere ou atualize a prévia; revise folga, contato, orientação e o relatório geométrico.
-6. Exporte somente depois da revisão profissional. O STL de estudo não inclui anatomia nem pinos auxiliares.
+5. Antes de gerar a barra, use o ícone **Mini pilar** na barra rápida e clique na anatomia para posicionar cada peça. Cada uma recebe um rótulo **MP 1**, **MP 2** etc. no 3D e na lista.
+6. Selecione o mini pilar na lista ou no 3D. **Reposicionar na anatomia** ou o ícone **Mover na arcada** permite clicar/arrastar para outro ponto da mesma arcada; **Girar mini pilar no 3D** ou o ícone **Inclinar** permite arrastar os arcos de rotação para ajustar sua inclinação. Ajuste altura e diâmetros na mesma seção. Depois de confirmar os parafusos e mini pilares, clique em **Gerar estrutura**. A barra seguirá também os pontos dos mini pilares e incorporará seus encaixes. Qualquer alteração posterior exige nova geração antes de exportar.
+   Para excluir uma peça, selecione o parafuso ou mini pilar no 3D ou na lista e use **Excluir parafuso selecionado** ou **Excluir mini pilar selecionado** no painel Parafusos. Os números restantes são reorganizados imediatamente na lista e no 3D. A prévia da estrutura é atualizada ou marcada para nova geração; revise-a antes de exportar. **Desfazer** recupera a peça excluída.
+7. Revise folga, contato, orientação e o relatório geométrico. O perfil visual usa as cotas legíveis de 12,9 mm, Ø4 mm e Ø4,8 mm do desenho fornecido; não substitui o CAD do fabricante. As medidas paramétricas dos mini pilares continuam provisórias e requerem conferência com o desenho técnico e a peça física. A prévia é gerada mesmo quando um cruzamento com a gengiva é detectado, mas o cruzamento é marcado e bloqueia a exportação do STL de estudo até a correção.
+8. Exporte somente depois da revisão profissional. O STL de estudo contém a barra e os encaixes, sem a anatomia, os parafusos ou os corpos dos mini pilares exibidos separadamente na prévia.
+
+Na exportação, o arquivo STL é reaberto por um verificador independente que compara a contagem de triângulos, fechamento, orientação e volume com a prévia. Uma falha bloqueia o download; isso é uma verificação digital de consistência, não uma aprovação clínica ou de fabricação.
+
+O pacote também registra a rastreabilidade reprodutível: SHA-256 dos STL/DICOM disponíveis, unidade, arcada, parâmetros e posicionamento. Arquivos que não puderem ser lidos ficam explicitamente marcados como rastreabilidade incompleta.
 
 O motor sinaliza contatos e limitações, mas uma amostragem sem contato detectado não comprova folga em toda a peça. Ainda não há aprovação automática de fabricação, resistência ou tolerância clínica.
+
+### Apoio cilíndrico sob o parafuso
+
+Na seção **Apoio cilíndrico ao osso**, o editor pode criar uma manga anular sob cada parafuso. O diâmetro interno usa o furo e o diâmetro do parafuso selecionado; o anel externo acrescenta uma margem nominal. A base é amostrada em torno do eixo por projeção normal na superfície ativa e fica acima dela pela folga informada. O apoio só preenche o afastamento medido: com `Afastamento da gengiva = 0`, nenhuma extensão é inventada.
+
+Essa geometria segue a superfície ativa do caso, que pode ser gengiva, osso ou uma referência genérica. Para uso como apoio ósseo, a camada precisa ser um STL ósseo segmentado e alinhado; o sistema não identifica isso sozinho. O relatório JSON registra `boneSupport`, cada apoio gerado e a folga nominal. O resultado é planejamento digital e deve ser revisado em corte 2D, medido no STL/DICOM e validado por profissional e pelo processo de fabricação antes de qualquer uso em paciente.
 
 ## Banco e migrations
 

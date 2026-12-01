@@ -17,7 +17,7 @@ O ExoArc é uma aplicação web estática, com um editor 3D no navegador e integ
 
 - **Interface:** `index.html`, `styles.css`, `dicom-view.css`, `portal.html` e `portal.css`.
 - **Orquestração do editor:** `app.js`, `dicom-view.mjs`, `dicom-workbench.mjs` e `editor-case.js`.
-- **Domínio geométrico:** `plate-geometry.mjs`, `surface-projector.mjs`, `surface-clearance.mjs`, `structure-placement.mjs`, `curve-routing.mjs`, `screw-model.mjs` e módulos de pinos.
+- **Domínio geométrico:** `plate-geometry.mjs`, `surface-projector.mjs`, `surface-clearance.mjs`, `gingiva-thickness.mjs`, `phase3-validation.mjs`, `phase4-export.mjs`, `phase5-quality.mjs`, `phase6-export-verification.mjs`, `phase7-reproducibility.mjs`, `structure-placement.mjs`, `curve-routing.mjs`, `screw-model.mjs` e módulos de pinos.
 - **DICOM:** `dicom-volume.mjs`, `dicom-render.mjs`, `dicom-reslice.mjs`, `dicom-registration.mjs`, `dicom-seg.mjs` e `dicom-worker.js`.
 - **Persistência e operações:** `supabase/`, `cloudflare/` e `scripts/`.
 - **Testes:** arquivos `*.test.mjs` ficam ao lado do módulo testado para tornar a relação contrato–implementação explícita.

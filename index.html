@@ -21,7 +21,7 @@
   </script>
   <script src="./theme.js?v=2"></script>
     <link rel="stylesheet" href="./dicom-view.css?v=78">
-  <link rel="stylesheet" href="./styles.css?v=55">
+  <link rel="stylesheet" href="./styles.css?v=56">
 </head>
 <body>
 <div class="app-shell">
@@ -116,6 +116,7 @@
         <div class="tool-group" role="toolbar" aria-label="Ferramentas 3D">
           <button class="tool active" data-tool="select" aria-label="Selecionar" title="Selecionar"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-7 1-3 7z"/></svg><span class="sr-only">Selecionar</span></button>
           <button class="tool" data-tool="screw" aria-label="Inserir parafuso" title="Inserir parafuso"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l4-2 3 3-4 4-3-3zM7 9l9 9 3 1-1-3-9-9M10 10l3-3M13 13l3-3M16 16l3-3"/></svg><span class="sr-only">Inserir parafuso</span></button>
+          <button class="tool" data-tool="miniPillar" aria-label="Posicionar mini pilar na anatomia" title="Posicionar mini pilar na anatomia"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l2 3-2 3v3l3 5v3H6v-3l3-5V9L7 6zM7 6h10M9 12h6M6 20h12"/></svg><span class="sr-only">Posicionar mini pilar</span></button>
           <button class="tool" data-tool="reposition" aria-label="Mover na arcada" title="Mover na arcada"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg><span class="sr-only">Mover na arcada</span></button>
           <button class="tool" data-tool="rotate" aria-label="Inclinar" title="Inclinar"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a8 8 0 1 0 1 5M20 3v5h-5M12 8v5l3 2"/></svg><span class="sr-only">Inclinar</span></button>
           <button type="button" class="tool" id="dicomSelectionQuick" hidden aria-pressed="false" aria-label="Selecionar camadas DICOM e STL" title="Selecionar camadas DICOM e STL"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v2H7v4H5zM13 5h6v6h-2V7h-4zM5 13h2v4h4v2H5zM17 13h2v6h-6v-2h4zM9 9h6v6H9z"/></svg><span class="sr-only">Selecionar camadas</span></button>
@@ -266,6 +267,10 @@
     <aside class="sidebar right-panel" id="planningPanel" aria-label="Ferramentas de planejamento">
       <div class="mobile-quick-row"><button id="mobileSizeJump" class="mobile-measures" type="button"><span>Largura <strong id="mobileWidthValue">4 mm</strong></span><span>Espessura <strong id="mobileThicknessValue">1,5 mm</strong></span><b>Ajustar</b></button><button id="mobileModelJump" class="mobile-model-jump" type="button" aria-label="Ir aos controles do modelo, boca e camadas">Modelo</button></div>
       <div class="inspector-head"><div><h1>Planejamento</h1><p>Edite medidas e confira a prévia 3D.</p></div><span class="unit-badge">mm</span></div>
+      <section id="gingivaThicknessQuickCard" class="gingiva-thickness-quick-card" aria-live="polite" title="A espessura só é calculada quando existem duas superfícies reais para comparar. Um STL único normalmente contém apenas uma superfície.">
+        <div class="gingiva-thickness-quick-head"><strong>Espessura da gengiva</strong><span aria-hidden="true">mm</span></div>
+        <p id="gingivaThicknessQuickStatus">Aguardando STL de gengiva e, para medir, uma superfície interna real do DICOM.</p>
+      </section>
       <div class="inspector-tabs" role="tablist" aria-label="Etapa de edição">
         <button id="structureTab" role="tab" aria-controls="structureView" aria-selected="true" data-panel-tab="structure">Estrutura</button>
         <button id="pinsTab" role="tab" aria-controls="pinsView" aria-selected="false" data-panel-tab="pins">Parafusos</button>
@@ -277,6 +282,25 @@
           <button id="quickInsertPin" class="secondary-button full-button">Inserir parafuso na arcada</button>
           <label class="field-row screw-insert-preset-row"><span>Modelo para novos parafusos</span><select id="screwInsertPreset" aria-label="Modelo de parafuso para novos parafusos"><option value="catalog:2424034">2424034 · H12 mm</option></select></label>
           <p class="help">A escolha vale para os próximos parafusos inseridos. O padrão continua sendo 2424034, 2,4 mm × 12 mm.</p>
+          <section class="mini-pillar-editor" aria-label="Mini pilares na anatomia">
+            <h3>Mini pilares</h3>
+            <p class="help">Posicione os parafusos e os mini pilares diretamente na anatomia. Confira cada peça no 3D; depois gere a estrutura, que seguirá todos os pontos marcados.</p>
+            <button id="quickInsertMiniPillar" type="button" class="secondary-button full-button">Posicionar mini pilar na anatomia</button>
+            <div id="miniPillarList" class="pin-list" aria-live="polite"></div>
+            <div id="miniPillarFields" hidden>
+              <strong id="miniPillarSelection">Mini pilar</strong>
+              <div class="pair-fields">
+                <label>Altura <span class="input-with-unit"><input id="miniPillarHeight" type="number" min="0.5" max="12" step="0.1" value="3"><em>mm</em></span></label>
+                <label>Diâmetro da base <span class="input-with-unit"><input id="miniPillarBase" type="number" min="3.4" max="16" step="0.1" value="4.8"><em>mm</em></span></label>
+                <label>Diâmetro da borda <span class="input-with-unit"><input id="miniPillarTop" type="number" min="3.4" max="16" step="0.1" value="4"><em>mm</em></span></label>
+              </div>
+              <p class="help">Com o mini pilar selecionado, use <strong>Mover na arcada</strong> ou <strong>Inclinar</strong> na barra de ferramentas superior. A estrutura fica pendente até você gerar novamente.</p>
+              <button id="repositionMiniPillar" type="button" class="secondary-button">Reposicionar na anatomia</button>
+              <button id="rotateMiniPillar" type="button" class="secondary-button">Girar mini pilar no 3D</button>
+              <button id="removeMiniPillar" type="button" class="secondary-button">Excluir mini pilar selecionado</button>
+              <p class="help">Dimensões da prévia paramétrica: confirme com o desenho técnico antes de fabricar.</p>
+            </div>
+          </section>
           <div id="pinList" class="pin-list"></div>
           <section class="pin-editor">
             <h3 id="selectionTitle">Selecione um pino</h3>
@@ -287,14 +311,19 @@
             <label class="field-row screw-preset-row"><span>Parafuso · catálogo</span><select id="screwPreset" disabled><option value="custom">Personalizado</option></select></label>
             <p class="help">Padrão atual: 2424034 · 2,4 mm × 12 mm. O catálogo também oferece H6, H8 e H10; a medida selecionada é aplicada à geometria exibida no 3D.</p>
             <div class="prosthetic-connector-editor">
-              <button id="toggleConnector" type="button" class="secondary-button full-button" disabled>Adicionar Fixador do mini pilar</button>
-              <p class="help">O Fixador do mini pilar acompanha este pino; seu formato tem interior aberto, fundo fechado e bordas arredondadas.</p>
+              <button id="toggleConnector" type="button" class="secondary-button full-button" hidden disabled>Remover fixador antigo deste parafuso</button>
+              <p class="help" id="legacyConnectorHelp" hidden>Fixador antigo preso ao parafuso selecionado. Remova-o para usar mini pilares independentes na barra.</p>
               <div id="connectorFields" class="pair-fields" hidden>
                 <label>Altura do colar <span class="input-with-unit"><input id="connectorHeight" type="number" min="0.5" max="12" step="0.1" value="3" disabled><em>mm</em></span></label>
                 <label>Diâmetro da base <span class="input-with-unit"><input id="connectorBaseDiameter" type="number" min="3.4" max="16" step="0.1" value="6" disabled><em>mm</em></span></label>
                 <label>Diâmetro externo da borda <span class="input-with-unit"><input id="connectorTopDiameter" type="number" min="3.4" max="16" step="0.1" value="5.4" disabled><em>mm</em></span></label>
+                <label>Dimensão externa informada <span class="input-with-unit"><input id="connectorOuterDimension" type="number" min="0.1" max="20" step="0.1" value="5" disabled><em>mm</em></span></label>
+                <label>Referência da dimensão <select id="connectorOuterReference" disabled><option value="unknown">A confirmar</option><option value="diameter">Diâmetro externo</option><option value="circumference">Circunferência</option></select></label>
+                <label>Furo central informado <span class="input-with-unit"><input id="connectorCentralBore" type="number" min="0.1" max="16" step="0.1" value="2.5" disabled><em>mm</em></span></label>
+                <label>Espessura da parede <select id="connectorWallThickness" disabled><option value="1.5">1,5 mm</option><option value="2">2,0 mm</option><option value="2.5">2,5 mm</option></select></label>
               </div>
-              <p id="connectorFitNote" class="help" hidden>Geometria paramétrica do Fixador do mini pilar, com parede e fundo dimensionados automaticamente. Confirme medidas e encaixe antes de fabricar.</p>
+              <p id="connectorFitNote" class="help" hidden>Contrato paramétrico da caneca/cabeça do mini pilar. Os 5 mm estão registrados como circunferência; com furo de 2,5 mm isso gera diâmetro externo calculado de 1,59 mm. A prévia continua sendo gerada com este aviso para revisão no desenho original/CAD.</p>
+              <p id="connectorSpecStatus" class="help" hidden>As medidas dimensionais aparecem quando o mini pilar é adicionado.</p>
             </div>
             <p class="help">Selecione uma medida de catálogo ou mantenha Personalizado para outro diâmetro/comprimento.</p>
             <div class="section-label">Posição na arcada · passo tátil 0,1 mm</div>
@@ -358,7 +387,7 @@
             <div class="field-row"><label for="pointRole">Função do ponto</label><select id="pointRole"><option value="fixation">Fixação / furo</option><option value="support">Apoio elevado</option></select></div>
             <div class="view-grid"><button id="earlierPoint">Antes no percurso</button><button id="laterPoint">Depois no percurso</button></div>
             <button id="repositionPin" class="secondary-button full-button" disabled>Escolher nova posição</button>
-            <button id="removePin" class="ghost-button full-button" disabled>Remover pino selecionado</button>
+            <button id="removePin" class="ghost-button full-button" disabled>Excluir parafuso selecionado</button>
           </section>
           <p class="help">Pinos e medidas ilustrativos para planejamento. O encaixe e a fabricação ainda não foram validados.</p>
         </section>
@@ -418,7 +447,7 @@
     </div>
   </div>
 </dialog>
-    <script type="module" src="./app.js?v=114"></script>
+    <script type="module" src="./app.js?v=120"></script>
     <script type="module" src="./dicom-view.mjs?v=91"></script>
 <script type="module" src="./editor-case.bundle.js?v=5"></script>
 </body>

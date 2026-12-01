@@ -20,6 +20,45 @@ test('Reject invalid wall dimensions and coincident anchors',async()=>{
  await assert.rejects(generatePlate({...input,hole:6}));
  await assert.rejects(generatePlate({...input,points:[input.points[0],input.points[0]]}));
 });
+test('keeps generating when the provisional mini-pillar contract is dimensionally inconsistent',async()=>{
+ const points=input.points.map((point,index)=>index===1?{...point,prostheticConnector:{height:3,baseDiameter:6,topDiameter:5.4,miniPillar:{outerDimensionMm:5,outerDimensionReference:'circumference',centralBoreMm:2.5,wallThicknessMm:1.5}}}:point);
+ const result=await generatePlate({...input,points});
+ assert.equal(result.components,1);
+ assert(result.validationWarnings.some(message=>message.includes('furo central')));
+});
+test('builds independent mini-pillar fixators at chosen route locations',async()=>{
+ const base=await generatePlate(input);
+ const result=await generatePlate({...input,miniPillars:[{id:1,t:.25,height:3,baseDiameter:6,topDiameter:5.4},{id:2,t:.75,height:3,baseDiameter:6,topDiameter:5.4}]});
+ assert.equal(result.components,1);
+ assert.equal(result.miniPillarSeats.length,2);
+ assert(result.volume>base.volume);
+ assert(result.miniPillarSeats[0].position[0]<result.miniPillarSeats[1].position[0]);
+ assert(result.validationWarnings.some(message=>message.includes('provisórias')));
+});
+test('routes the bar through mini pillars placed on anatomy before generation',async()=>{
+ const pillar={id:17,position:[-7.5,0,7],normal:[0,1,0],height:3,baseDiameter:6,topDiameter:5.4};
+ const result=await generatePlate({...input,miniPillars:[pillar]});
+ assert.equal(result.components,1);
+ assert.equal(result.screwSeats.length,3,'mini pillar must not create another screw hole');
+ assert.equal(result.miniPillarSeats.length,1);
+ assert.deepEqual(result.miniPillarSeats[0].anchorPosition,pillar.position);
+ const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(result.vertices,3));geometry.setIndex(new THREE.BufferAttribute(result.indices,1));
+ const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));mesh.updateMatrixWorld(true);
+ const ray=(x,z)=>new THREE.Raycaster(new THREE.Vector3(x,20,z),new THREE.Vector3(0,-1,0)).intersectObject(mesh).length;
+ assert(ray(-7.5,7)>0,'bar and cup must reach the selected mini-pillar location');
+ assert(ray(-11,3.5)>0,'the connecting bar must bend toward the selected location');
+ assert.equal(ray(-7.5,12),0,'bar must follow the chosen detour instead of filling the region beside it');
+});
+test('joins alternating screws and mini pillars around a U-shaped arch',async()=>{
+ const onArch=angle=>[25*Math.cos(angle),0,25*Math.sin(angle)];
+ const points=[0,Math.PI/4,Math.PI/2,3*Math.PI/4,Math.PI].map(angle=>({position:onArch(angle),normal:[0,1,0],role:'fixation'}));
+ const miniPillars=[Math.PI/8,3*Math.PI/8,5*Math.PI/8,7*Math.PI/8].map((angle,index)=>({id:index+1,position:onArch(angle),normal:[0,1,0],height:3,baseDiameter:6,topDiameter:5.4}));
+ const result=await generatePlate({...input,points,miniPillars,width:4,hole:2.4,washerOuter:5,washerHeight:.8});
+ assert.equal(result.components,1);
+ assert.equal(result.screwSeats.length,5);
+ assert.equal(result.miniPillarSeats.length,4);
+ assert(result.audit.closed);
+});
 test('adjusts the chosen span vertically while keeping the screw seats fixed',async()=>{
  const base=await generatePlate(input);
  const lifted=await generatePlate({...input,spanVerticalMm:[.5,0]});

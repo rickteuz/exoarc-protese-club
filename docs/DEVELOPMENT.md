@@ -9,11 +9,23 @@ Este documento é o mapa para quem precisa alterar o sistema sem quebrar os cont
 | Orquestração da tela | `app.js`, `index.html`, `styles.css` | `npm test` + revisão manual no servidor local |
 | STL, camadas e navegação | `stl-view.mjs`, `viewport-navigation.mjs`, `sidebar-icons.mjs` | `stl-view.test.mjs`, `viewport-navigation.test.mjs`, `ui-options.test.mjs` |
 | Placa, curva e encaixe | `plate-geometry.mjs`, `curve-routing.mjs`, `structure-placement.mjs` | `plate-geometry.test.mjs`, `curve-routing.test.mjs`, `structure-placement.test.mjs` |
-| Superfície, folga e contato | `surface-projector.mjs`, `surface-clearance.mjs`, `surface-registration.mjs` | testes `surface-*` e `precision.test.mjs` |
+| Superfície, folga, contato e revisão Fase 3 | `surface-projector.mjs`, `surface-clearance.mjs`, `surface-registration.mjs`, `phase3-validation.mjs` | testes `surface-*`, `phase3-validation.test.mjs` e `precision.test.mjs` |
+| Exportação e rastreabilidade Fase 4 | `phase4-export.mjs`, `app.js` | `phase4-export.test.mjs` + regressão completa |
+| Porta de qualidade digital Fase 5 | `phase5-quality.mjs`, `app.js` | `phase5-quality.test.mjs` + regressão completa |
+| Verificação independente do STL Fase 6 | `phase6-export-verification.mjs`, `phase4-export.mjs`, `app.js` | `phase6-export-verification.test.mjs` + regressão completa |
+| Rastreabilidade reprodutível Fase 7 | `phase7-reproducibility.mjs`, `app.js`, `phase4-export.mjs` | `phase7-reproducibility.test.mjs` + regressão completa |
+| Medição digital de espessura gengival | `gingiva-thickness.mjs`, `dicom-view.mjs`, `app.js`, `phase4-export.mjs` | `gingiva-thickness.test.mjs` + regressão completa |
 | Pinos, arruelas e parafusos | `pin-positioning.mjs`, `pin-height.mjs`, `screw-model.mjs` | `pin-height.test.mjs`, `screw-model.test.mjs`, `washer-and-flush.test.mjs` |
+| Apoio cilíndrico sob parafusos | `bone-support.mjs`, `plate-geometry.mjs`, `app.js` | `bone-support.test.mjs`, `plate-geometry.test.mjs`, regressão completa |
+| Mini pilares na anatomia e percurso da barra | `app.js` (marcação e visualização do pilar e copo), `mini-pillar-route.mjs` (ordenação entre parafusos), `plate-geometry.mjs` (curva e união dos encaixes), `plate-worker.js` | `mini-pillar-route.test.mjs`, `plate-geometry.test.mjs`, `surface-fit.test.mjs`; revisão visual exige sessão autenticada |
+| Exclusão e numeração de componentes | `app.js` (seleção, remoção, prévia e histórico), `component-numbering.mjs` (numeração e referências de curvas) | `component-numbering.test.mjs` + regressão completa |
 | Histórico e seleção | `workbench-history.mjs`, `viewport-navigation.mjs` | `workbench-history.test.mjs`, `viewport-navigation.test.mjs` |
 
 Preserve as unidades em milímetros, as transformações no mesmo sistema de coordenadas e o aviso de revisão profissional. Não ajuste dimensões de STL ou anatomia para “melhorar” uma imagem sem uma regra explícita do arquivo ou do fluxo de planejamento.
+
+Mini pilares novos entram em `structureInput().miniPillars` com posição e normal no referencial local da arcada, sem depender de uma barra prévia. `mini-pillar-route.mjs` insere cada ponto no trecho mais próximo entre dois parafusos, sem mudar a ordem dos parafusos. O motor gera a barra por esse percurso, devolve `miniPillarSeats` e mantém `screwSeats` apenas para os parafusos. O corpo cônico do mini pilar é uma peça visual separada; a malha STL da estrutura contém o copo de encaixe, não o corpo do pilar. Posições antigas definidas por `t` continuam aceitas para compatibilidade. A exportação fica indisponível quando o estado salvo diverge da malha gerada. As medidas paramétricas são provisórias; o contrato de 5 mm como circunferência e furo de 2,5 mm continua dimensionalmente inconsistente e requer conferência técnica antes de fabricação.
+
+Ao excluir um componente, a numeração é compactada pela ordem anterior dos identificadores, sem reordenar o percurso geométrico. As referências de curvatura dos trechos ainda existentes são remapeadas; ajustes dos trechos que incluíam o parafuso excluído são descartados. O alívio local é zerado porque o índice do trecho pode mudar. A exclusão de mini pilar invalida a prévia; a exclusão de parafuso recalcula a prévia quando ainda há pontos suficientes na arcada ativa. `stateSnapshot()` e o histórico registram os novos números.
 
 ## DICOM
 

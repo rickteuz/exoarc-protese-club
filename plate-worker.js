@@ -2,7 +2,7 @@ import {signedSurfaceClearance,alignSurfaceNormalsToPins} from './surface-cleara
 import {computeVertexDistanceMap,MAX_GINGIVA_PENETRATION_MM} from './distance-map.mjs?v=7';
 import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
 const revision=new URL(import.meta.url).searchParams.get('rev')||'initial';
-const geometryReady=import(`./plate-geometry.mjs?v=29&rev=${encodeURIComponent(revision)}`);
+const geometryReady=import(`./plate-geometry.mjs?v=33&rev=${encodeURIComponent(revision)}`);
 let cachedSurface=null,cachedSurfaceRevision=-1;
 let activeRequestId=null;
 function computeWeldedRenderNormals(vertices,indices,fallback){
