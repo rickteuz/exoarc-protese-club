@@ -1,4 +1,4 @@
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import * as THREE from './vendor/three/build/three.module.js';
 
 export function heightPosition(basePosition, quaternion, offsetMm) {
   const base = basePosition.clone();

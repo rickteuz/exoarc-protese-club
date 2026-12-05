@@ -1,8 +1,8 @@
-import {signedSurfaceClearance,alignSurfaceNormalsToPins} from './surface-clearance.mjs?v=5';
-import {computeVertexDistanceMap,MAX_GINGIVA_PENETRATION_MM} from './distance-map.mjs?v=7';
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import {signedSurfaceClearance,alignSurfaceNormalsToPins} from './surface-clearance.mjs?v=8';
+import {computeVertexDistanceMap,MAX_GINGIVA_PENETRATION_MM} from './distance-map.mjs?v=9';
+import * as THREE from './vendor/three/build/three.module.js';
 const revision=new URL(import.meta.url).searchParams.get('rev')||'initial';
-const geometryReady=import(`./plate-geometry.mjs?v=33&rev=${encodeURIComponent(revision)}`);
+const geometryReady=import(`./plate-geometry.mjs?v=41&rev=${encodeURIComponent(revision)}`);
 let cachedSurface=null,cachedSurfaceRevision=-1;
 let activeRequestId=null;
 function computeWeldedRenderNormals(vertices,indices,fallback){
@@ -44,8 +44,11 @@ onmessage=async({data})=>{
     if(data.input.surface){cachedSurface=data.input.surface;cachedSurfaceRevision=data.input.surfaceRevision;}
     else if(data.input.surfaceRevision!==cachedSurfaceRevision){if(data.input.hasSurface)throw Error('A superfície de referência mudou. Atualize a prévia novamente.');cachedSurface=null;cachedSurfaceRevision=data.input.surfaceRevision;}
     data.input.surface=cachedSurface;
+    const emitProgress=(percent,stage)=>postMessage({id:data.id,type:'progress',percent,stage});
+    emitProgress(4,'Iniciando motor geométrico…');
     const {generatePlate}=await geometryReady;
-    const result=await generatePlate(data.input);
+    const result=await generatePlate(data.input,{onProgress:emitProgress});
+    emitProgress(84,'Suavizando normais 3D…');
     const renderGeometry=new THREE.BufferGeometry();
     renderGeometry.setAttribute('position',new THREE.BufferAttribute(result.vertices,3));
     renderGeometry.setIndex(new THREE.BufferAttribute(result.indices,1));
@@ -53,12 +56,20 @@ onmessage=async({data})=>{
     const analysisNormals=renderGeometry.getAttribute('normal').array;
     result.renderNormals=computeWeldedRenderNormals(result.vertices,result.indices,analysisNormals);
     if(data.input.surface?.positions?.length){
+      emitProgress(90,'Calculando mapa de contato na gengiva…');
       const alignedSurface=alignSurfaceNormalsToPins(data.input.surface,data.input.points);
       const placement=data.input.placementMm??[0,0,0];
-      result.surfaceClearanceMm=signedSurfaceClearance(result.vertices,alignedSurface,400,placement);
+      result.surfaceClearanceMm=signedSurfaceClearance(result.vertices,alignedSurface,1200,placement,result.gingivaContactExemptions);
       result.surfaceClearanceWarning=result.surfaceClearanceMm < -MAX_GINGIVA_PENETRATION_MM;
-      const distanceMap=computeVertexDistanceMap(result.vertices,alignedSurface,placement,analysisNormals);
+      const distanceMap=computeVertexDistanceMap(result.vertices,alignedSurface,placement,analysisNormals,null,result.gingivaContactExemptions);
       result.distanceMap={minDistanceMm:distanceMap.minDistanceMm,worstPoint:distanceMap.worstPoint,counts:distanceMap.counts,colors:distanceMap.colors,contactMask:distanceMap.contactMask,placement:[...placement]};
+    }
+    if(data.input.boneSurface?.positions?.length){
+      emitProgress(96,'Verificando folga óssea…');
+      const alignedBone=alignSurfaceNormalsToPins(data.input.boneSurface,data.input.points);
+      const placement=data.input.placementMm??[0,0,0];
+      result.boneSurfaceClearanceMm=signedSurfaceClearance(result.vertices,alignedBone,1200,placement);
+      result.boneSurfaceClearanceWarning=result.boneSurfaceClearanceMm < -MAX_GINGIVA_PENETRATION_MM;
     }
     result.appliedOffset=data.input.offset;
     const transfer=[result.vertices.buffer,result.indices.buffer];
@@ -66,6 +77,6 @@ onmessage=async({data})=>{
     if(result.distanceMap?.colors)transfer.push(result.distanceMap.colors.buffer);
     if(result.distanceMap?.contactMask)transfer.push(result.distanceMap.contactMask.buffer);
     postMessage({id:data.id,result},transfer);
-  }catch(error){postMessage({id:data.id,error:error.message||'Falha ao gerar malha.',attempts:[data.input.offset]});}
+  }catch(error){postMessage({id:data.id,error:error.message||'Falha ao gerar malha.',diagnostics:error.diagnostics||null,attempts:[data.input.offset]});}
   finally{activeRequestId=null;}
 };

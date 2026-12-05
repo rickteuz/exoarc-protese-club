@@ -1,4 +1,4 @@
-export function buildFailureGuidance(error, attempts = []) {
+export function buildFailureGuidance(error, attempts = [], diagnostics = null) {
   const message = String(error || 'Falha desconhecida.');
   if (message.includes('Escolha entre 2 e 24 pontos')) return {
     title: 'Faltam pinos nesta arcada',
@@ -39,11 +39,45 @@ export function buildFailureGuidance(error, attempts = []) {
     ],
     actions: [['Corrigir orientação automaticamente', 'autoOrientation'], ['Ajustar inclinação manualmente', 'orientation'], ['Revisar ordem dos pinos', 'pins']],
   };
-  if (message.includes('desconectada')) return {
-    title: 'A estrutura ficou separada em partes',
-    detail: 'Selecione um pino e use “Antes/Depois no percurso”. Se a ordem estiver correta, aumente a largura e gere outra prévia.',
-    actions: [['Revisar percurso', 'pins'], ['Ajustar largura', 'width']],
-  };
+  if (message.includes('desconectada')) {
+    if (diagnostics?.kind === 'disconnected') {
+      const parts = diagnostics.partCount || 2;
+      const where = diagnostics.nearestLabel ? ` próximo a ${diagnostics.nearestLabel}` : '';
+      if (diagnostics.splitByBores) {
+        return {
+          title: 'A estrutura ficou separada em partes',
+          detail: `A barra se dividiu em ${parts} partes${where} ao recortar os furos. O local foi marcado em laranja no modelo 3D.`,
+          why: 'A parede ao redor do furo ficou fina demais para a largura ou curvatura atual da barra, fazendo o furo atravessar e partir a estrutura.',
+          steps: [
+            `Confira a marca laranja no modelo 3D${where}.`,
+            'Aumente a largura da barra (por exemplo, +0,5 mm a +1,0 mm) ou reduza o diâmetro do furo.',
+            'Clique em Tentar novamente para confirmar a peça única.'
+          ],
+          actions: [['Ajustar largura', 'width'], ['Ajustar furo', 'hole'], ['Revisar percurso', 'pins']],
+        };
+      }
+      return {
+        title: 'A estrutura ficou separada em partes',
+        detail: `O motor encontrou ${parts} partes desconectadas${where} antes dos furos. O local foi marcado em laranja no modelo 3D.`,
+        why: diagnostics.nearestRole === 'miniPillar'
+          ? 'O mini pilar ou seu assento ficou deslocado da linha da barra principal, sem tocar o corpo contínuo.'
+          : 'Um parafuso, apoio ósseo ou trecho entre pontos ficou fora da continuidade da barra (comum quando a ordem no percurso está trocada ou há um salto brusco na superfície).',
+        steps: [
+          `Inspecione o anel laranja no modelo 3D${where}.`,
+          diagnostics.nearestRole === 'miniPillar'
+            ? 'Reposicione esse mini pilar mais próximo do trajeto da barra ou ajuste a largura da estrutura.'
+            : 'Abra a aba Parafusos, confira se a sequência acompanha a arcada com “Antes/Depois no percurso” e verifique o apoio cilíndrico ao osso.',
+          'Se a ordem estiver correta, aumente a largura da barra ou ajuste o afastamento e tente novamente.'
+        ],
+        actions: [['Revisar percurso', 'pins'], ['Ajustar largura', 'width'], ['Ajustar afastamento', 'offset']],
+      };
+    }
+    return {
+      title: 'A estrutura ficou separada em partes',
+      detail: 'Selecione um pino e use “Antes/Depois no percurso”. Se a ordem estiver correta, aumente a largura e gere outra prévia.',
+      actions: [['Revisar percurso', 'pins'], ['Ajustar largura', 'width']],
+    };
+  }
   if (message.includes('Falha de integridade') || message.includes('malha válida')) return {
     title: 'A malha ainda não fecha',
     detail: attempts.length > 1

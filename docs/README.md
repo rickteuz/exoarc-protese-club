@@ -12,6 +12,9 @@ Os documentos foram separados das notas comerciais, reuniões, propostas, áudio
 - [`OPERATIONS.md`](OPERATIONS.md): execução local, Central de Operações, Cloudflare Access e publicação.
 - [`DATA-MODEL.md`](DATA-MODEL.md): entidades clínicas, schema privado, RLS, billing e R2.
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md): diagnóstico de login, DICOM, R2, build e CI.
+- [`CLINICAL_READINESS.md`](CLINICAL_READINESS.md): gates digitais, componentes, espessura gengival e limites para fabricação.
+- [`REGULATORY_QUALITY.md`](REGULATORY_QUALITY.md): finalidade pretendida, registros, gestão de risco e plano de verificação/validação.
+- [`AUTOMATIC_PLANNING.md`](AUTOMATIC_PLANNING.md): regras da análise automática incremental e comportamento não bloqueante.
 - [`../SECURITY.md`](../SECURITY.md): regras de privacidade e relato de vulnerabilidades.
 - `project/`: especificações técnicas neutras do produto e da infraestrutura.
 - `reference/`: capturas e prompts de revisão visual que não são carregados em runtime.

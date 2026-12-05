@@ -10,6 +10,8 @@ test('default mini pillar preview uses the drawing length and stepped diameters'
   assert.equal(visual.tipDiameterMm,MINI_PILLAR_VISUAL.tipDiameterMm);
   assert.equal(Math.min(...visual.body.map(([,y])=>y)),-9.9);
   assert.equal(Math.max(...visual.crown.map(([,y])=>y)),3);
+  assert.equal(visual.headOnly,true);
+  assert.deepEqual(visual.head,visual.crown);
 });
 
 test('selected height changes the exposed cone while preserving overall visual length',()=>{

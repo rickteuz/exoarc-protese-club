@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sampleLinear,makeFrame,arcAt,patientPoint,renderFrame} from './dicom-reslice.mjs';
+import {sampleLinear,makeFrame,arcAt,patientPoint,renderFrame,makeSegmentFrame} from './dicom-reslice.mjs';
 const volume={dimensions:[3,3,3],spacing:[2,3,4],pixels:Float32Array.from({length:27},(_,i)=>i),slope:[1,1,1],intercept:[0,0,0],origin:[10,20,30],directions:[[0,1,0],[-1,0,0],[0,0,1]]};
 test('interpolates anisotropic voxels without sampling outside the scan',()=>{
   assert.equal(sampleLinear(volume,[2,3,4]),13);
@@ -37,4 +37,14 @@ test('TeleRX keeps acquisition depth as a real 3D ray instead of inventing a poi
   assert.deepEqual(ray[0],[0,frame.map(.25,.75)[1],frame.map(.25,.75)[2]]);
   assert.deepEqual(ray[1],[frame.depth,frame.map(.25,.75)[1],frame.map(.25,.75)[2]]);
   assert.notDeepEqual(ray[0],ray[1]);
+});
+
+
+test('corte obliquo preserva os dois pontos em coordenadas fisicas e rejeita pontos fora do volume',()=>{
+  const a=[2,4,6], b=[4,6,9], v={dimensions:[10,10,10],spacing:[1,2,3]};
+  const f=makeSegmentFrame(v,a,b);
+  assert.ok(f);
+  for(const [i,x] of f.endpointFractions.entries()) assert.ok(f.map(x,.5).every((n,j)=>Math.abs(n-[a,b][i][j])<1e-9));
+  assert.equal(makeSegmentFrame(v,a,[-1,6,9]),null);
+  assert.equal(makeSegmentFrame(v,a,a),null);
 });

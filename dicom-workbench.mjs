@@ -43,7 +43,11 @@ export function createDicomWorkbench(onPoint){
     ({kind,curve,palate,editing,pending,marks,revision,requestedView}=state);
     get('[data-position]').value=state.position;get('[data-tool]').value=state.tool;
     for(const b of dialog.querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b.dataset.view===kind));
-    canvas.setAttribute('aria-label',names[kind]);syncHistory();draw();
+    canvas.setAttribute('aria-label',names[kind]);syncHistory();
+    // The 2D workbench owns the authoritative mark list. Keep every linked
+    // representation (including the 3D overlay) in lockstep after undo/redo.
+    onPoint(null,{marksChanged:true,marks:structuredClone(marks)});
+    draw();
   }
   // Capture while this modal is open so the editor behind it does not undo too.
   document.addEventListener('keydown',event=>{
@@ -152,6 +156,10 @@ export function createDicomWorkbench(onPoint){
   }
   dialog.addEventListener('click',e=>{const button=e.target.closest('[data-view]');if(button)selectView(button.dataset.view);});
   get('[data-close]').onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>{
+    dialog.classList.remove('is-expanded');
+    get('[data-expand]').textContent='Expandir janela';
+  });
   get('[data-curve]').onclick=()=>prepare(requestedView==='transverse'||kind==='transverse'?'transverse':'panoramic',true);
   get('[data-palate]').onclick=()=>prepare('suture',true);
   get('[data-cancel]').onclick=()=>{const before=snapshot();editing='';requestedView=null;choose(kind);record(before);};
@@ -193,7 +201,7 @@ export function createDicomWorkbench(onPoint){
       const projectionRays=frame.projection?pending.map(uv=>frame.projectionRay(...uv)):null;
       const completedMark={key:key(),view:kind,position:fraction(),tool,label,points:pending.map(p=>p.slice()),volumePoints:frame.projection?null:pending.map(uv=>frame.map(...uv)),patientPoints:frame.projection?null:pending.map(uv=>patientPoint(volume,frame.map(...uv))),projection:Boolean(frame.projection),projectionRays,requiresProfessionalReview:true};
       marks.push(completedMark);
-      onPoint(null,{completedMark});
+      onPoint(null,{completedMark,marksChanged:true,marks:structuredClone(marks)});
       pending=[];
     }
     record(before);overlay();
@@ -202,5 +210,12 @@ export function createDicomWorkbench(onPoint){
     const blob=new Blob([JSON.stringify({version:1,review:'Revisão profissional obrigatória; marcações não são certificação clínica.',dimensions:volume?.dimensions,spacing:volume?.spacing,origin:volume?.origin,directions:volume?.directions,curve,palate,marks},null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='marcacoes-dicom.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
-  return {setVolume(next){volume=next;curve=[];palate=[];marks=[];pending=[];editing='';requestedView=null;revision++;renderId++;frame=null;image=null;history.clear();syncHistory();ctx.clearRect(0,0,canvas.width,canvas.height);if(dialog.open)draw();},open(view='axial',position){editing='';requestedView=null;if(Number.isFinite(position))get('[data-position]').value=String(Math.round(position*1000));if(!dialog.open)dialog.showModal();selectView(view);}};
+  return {setVolume(next){volume=next;curve=[];palate=[];marks=[];pending=[];editing='';requestedView=null;revision++;renderId++;frame=null;image=null;history.clear();syncHistory();onPoint(null,{marksChanged:true,marks:[]});ctx.clearRect(0,0,canvas.width,canvas.height);if(dialog.open)draw();},open(view='axial',position){
+    editing='';requestedView=null;
+    dialog.classList.remove('is-expanded');
+    get('[data-expand]').textContent='Expandir janela';
+    if(Number.isFinite(position))get('[data-position]').value=String(Math.round(position*1000));
+    if(!dialog.open)dialog.showModal();
+    selectView(view);
+  }};
 }

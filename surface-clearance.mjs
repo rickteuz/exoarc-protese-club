@@ -22,7 +22,7 @@ export function alignSurfaceNormalsToPins(surface, points) {
   return { ...surface, normals: aligned };
 }
 
-export function signedSurfaceClearance(vertices, surface, maxSamples = 400, translation = [0, 0, 0]) {
+export function signedSurfaceClearance(vertices, surface, maxSamples = 1200, translation = [0, 0, 0], exemptRegions = []) {
   const count = Math.min(Math.floor((surface?.positions?.length || 0) / 3), Math.floor((surface?.normals?.length || 0) / 3));
   if (!count) return Infinity;
   const vertexCount = Math.floor(vertices.length / 3), stride = Math.max(1, Math.ceil(vertexCount / maxSamples)), surfaceStride = Math.max(1, Math.ceil(count / 1800));
@@ -30,6 +30,7 @@ export function signedSurfaceClearance(vertices, surface, maxSamples = 400, tran
   const projectTriangle = createSurfaceProjector(surface?.triangles);
   for (let vi = 0; vi < vertexCount; vi += stride) {
     const vx = vertices[vi * 3] + translation[0], vy = vertices[vi * 3 + 1] + translation[1], vz = vertices[vi * 3 + 2] + translation[2];
+    if (pointInExemptRegion([vx, vy, vz], exemptRegions, .08, translation)) continue;
     let nearest = Infinity, index = 0;
     for (let si = 0; si < count; si += surfaceStride) {
       const dx = vx - surface.positions[si * 3], dy = vy - surface.positions[si * 3 + 1], dz = vz - surface.positions[si * 3 + 2], distance = dx * dx + dy * dy + dz * dz;
@@ -43,8 +44,8 @@ export function signedSurfaceClearance(vertices, surface, maxSamples = 400, tran
   }
   return minimum;
 }
-import { createSurfaceProjector } from './surface-projector.mjs';
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
-import { MAX_GINGIVA_PENETRATION_MM } from './distance-map.mjs?v=7';
+import { createSurfaceProjector } from './surface-projector.mjs?v=4';
+import * as THREE from './vendor/three/build/three.module.js';
+import { MAX_GINGIVA_PENETRATION_MM, pointInExemptRegion } from './distance-map.mjs?v=9';
 
 

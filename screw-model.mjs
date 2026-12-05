@@ -1,4 +1,4 @@
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import * as THREE from './vendor/three/build/three.module.js';
 
 /**
  * Fits the manufacturer BMF24 mesh to the selected screw dimensions and

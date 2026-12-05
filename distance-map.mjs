@@ -1,5 +1,5 @@
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
-import { createSurfaceProjector } from './surface-projector.mjs?v=3';
+import * as THREE from './vendor/three/build/three.module.js';
+import { createSurfaceProjector } from './surface-projector.mjs?v=4';
 
 const SAFE_RGB = [0.18, 0.78, 0.45];
 const CONTACT_RGB = [0.94, 0.27, 0.27];
@@ -19,6 +19,34 @@ function getProjector(triangles) {
 }
 
 /**
+ * Returns true when a point belongs to a deliberately exempted support sleeve
+ * around a fixation screw. The exemption is local and axial: it never turns
+ * off the gingiva check for the rest of the bar.
+ */
+export function pointInExemptRegion(point, regions = [], radialMarginMm = .08, translation = [0, 0, 0]) {
+  if (!point || !Array.isArray(regions) || !regions.length) return false;
+  const px = Number(point[0]), py = Number(point[1]), pz = Number(point[2]);
+  if (![px, py, pz].every(Number.isFinite)) return false;
+  for (const region of regions) {
+    const base = region?.basePosition, top = region?.topPosition;
+    if (!Array.isArray(base) || !Array.isArray(top) || base.length !== 3 || top.length !== 3) continue;
+    const axis = [top[0] - base[0], top[1] - base[1], top[2] - base[2]];
+    const axisLength = Math.hypot(...axis);
+    if (!Number.isFinite(axisLength) || axisLength < 1e-6) continue;
+    const ux = axis[0] / axisLength, uy = axis[1] / axisLength, uz = axis[2] / axisLength;
+    const dx = px - base[0] - translation[0], dy = py - base[1] - translation[1], dz = pz - base[2] - translation[2];
+    const axial = dx * ux + dy * uy + dz * uz;
+    const endTolerance = Math.max(.12, Number(region.endToleranceMm) || 0);
+    if (axial < -endTolerance || axial > axisLength + endTolerance) continue;
+    const rx = dx - ux * axial, ry = dy - uy * axial, rz = dz - uz * axial;
+    const radius = Number(region.outerRadiusMm);
+    if (!Number.isFinite(radius) || radius <= 0) continue;
+    if (rx * rx + ry * ry + rz * rz <= (radius + radialMarginMm) ** 2) return true;
+  }
+  return false;
+}
+
+/**
  * Computes per-vertex RGB clearance colors against a reference surface.
  * Uses exact triangle BVH distance when surface triangles are available, and
  * propagates local underside fit clearance onto top-facing vertices when
@@ -29,7 +57,8 @@ export function computeVertexDistanceMap(
   surface,
   translation = [0, 0, 0],
   vertexNormals = null,
-  legacyVertexNormals = null
+  legacyVertexNormals = null,
+  exemptRegions = []
 ) {
   // Accept the previous (clearance, normals) call shape while ignoring its
   // obsolete minimum-clearance argument.
@@ -53,6 +82,7 @@ export function computeVertexDistanceMap(
   const stride = Math.max(1, Math.ceil(surfaceCount / 1800));
   const [tx, ty, tz] = translation;
   const hasNormals = Boolean(vertexNormals && vertexNormals.length >= vertexCount * 3);
+  const exemptions = Array.isArray(exemptRegions) ? exemptRegions : [];
   const effectiveValues = new Float32Array(vertexCount);
   const surfaceNormalsPerVert = hasNormals ? new Float32Array(vertexCount * 3) : null;
   const isTopFacing = hasNormals ? new Uint8Array(vertexCount) : null;
@@ -69,6 +99,16 @@ export function computeVertexDistanceMap(
     const vx = vertices[vi * 3] + tx;
     const vy = vertices[vi * 3 + 1] + ty;
     const vz = vertices[vi * 3 + 2] + tz;
+
+    if (pointInExemptRegion([vx, vy, vz], exemptions, .08, translation)) {
+      effectiveValues[vi] = Infinity;
+      if (hasNormals) {
+        surfaceNormalsPerVert[vi * 3] = 0;
+        surfaceNormalsPerVert[vi * 3 + 1] = 1;
+        surfaceNormalsPerVert[vi * 3 + 2] = 0;
+      }
+      continue;
+    }
 
     let nearestSq = Infinity;
     let nearestIndex = 0;

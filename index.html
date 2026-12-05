@@ -20,8 +20,8 @@
     })();
   </script>
   <script src="./theme.js?v=2"></script>
-    <link rel="stylesheet" href="./dicom-view.css?v=78">
-  <link rel="stylesheet" href="./styles.css?v=56">
+    <link rel="stylesheet" href="./dicom-view.css?v=81">
+  <link rel="stylesheet" href="./styles.css?v=78">
 </head>
 <body>
 <div class="app-shell">
@@ -29,13 +29,11 @@
     <div class="brand-mark" aria-label="ExoArc">
       <img class="brand-logo" src="./assets/exo-arc-logo-transparente.png?v=1" alt="ExoArc" width="150" height="40" loading="eager" decoding="sync">
     </div>
-    <nav class="wizard-rail" aria-label="Fluxo guiado em 4 passos">
-      <button type="button" class="wizard-step active" data-wizard-step="1"><span>1</span>Exame</button>
-      <button type="button" class="wizard-step" data-wizard-step="2"><span>2</span>Parafusos</button>
-      <button type="button" class="wizard-step" data-wizard-step="3"><span>3</span>Barra</button>
-      <button type="button" class="wizard-step" data-wizard-step="4"><span>4</span>Exportar</button>
-      <button type="button" class="wizard-next-btn icon-button" id="wizardNext" aria-label="Avançar para a próxima etapa" title="Avançar para a próxima etapa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span class="sr-only">Avançar</span></button>
-    </nav>
+    <div class="editor-meta" aria-label="Resumo do modelo">
+      <span id="meshInfo">Carregando anatomia…</span>
+      <span class="editor-meta-separator" aria-hidden="true"></span>
+      <span id="scaleStatus"></span>
+    </div>
     <div class="case-meta"><span id="caseName">Carregando anatomia</span><span class="case-separator" aria-hidden="true"></span><span id="caseStatus"></span></div>
     <div class="top-actions" aria-label="Ações do editor">
       <button class="ghost-button icon-button" id="savePatientCase" type="button" aria-label="Salvar planejamento do paciente" title="Salvar planejamento do paciente" disabled hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12l4 4v14H3V3h2zm2 0v6h10V3M7 21v-8h10v8"/></svg><span class="sr-only">Salvar planejamento</span></button>
@@ -49,7 +47,7 @@
     </div>
   </header>
 
-  <main class="workspace left-open">
+  <main class="workspace left-closed right-closed">
     <aside class="sidebar left-panel" id="modelPanel" data-active-context="source" aria-label="Modelo e visualização">
       <div class="panel-heading"><div><h2>Exame e modelo</h2><p>Comece com um arquivo real ou explore o exemplo demonstrativo.</p></div></div>
       <section class="section-block">
@@ -66,6 +64,13 @@
         <label class="simple-toggle"><input id="showToothNames" type="checkbox"><span>Nomes dos dentes</span></label>
         <label class="range-label" for="anatomyOpacity">Transparência da anatomia</label>
         <input id="anatomyOpacity" type="range" min="15" max="100" value="100" step="5">
+        <div class="component-layer-controls" aria-label="Componentes do planejamento">
+          <h4>Componentes do planejamento</h4>
+          <div class="component-layer-control"><label class="simple-toggle"><input id="showPins" type="checkbox" checked><span>Parafusos</span></label><label class="component-layer-opacity" for="pinsOpacity">Opacidade <input id="pinsOpacity" type="range" min="15" max="100" value="100" step="5" aria-label="Opacidade dos parafusos"><output id="pinsOpacityValue" for="pinsOpacity">100%</output></label></div>
+          <div class="component-layer-control"><label class="simple-toggle"><input id="showMiniPillars" type="checkbox" checked><span>Mini pilares</span></label><label class="component-layer-opacity" for="miniPillarsOpacity">Opacidade <input id="miniPillarsOpacity" type="range" min="15" max="100" value="100" step="5" aria-label="Opacidade dos mini pilares"><output id="miniPillarsOpacityValue" for="miniPillarsOpacity">100%</output></label></div>
+          <div class="component-layer-control"><label class="simple-toggle"><input id="showPinNumbers" type="checkbox" checked><span>Números dos parafusos</span></label><label class="component-layer-opacity" for="pinNumbersOpacity">Opacidade <input id="pinNumbersOpacity" type="range" min="15" max="100" value="100" step="5" aria-label="Opacidade dos números dos parafusos"><output id="pinNumbersOpacityValue" for="pinNumbersOpacity">100%</output></label></div>
+          <div class="component-layer-control"><label class="simple-toggle"><input id="showMiniPillarNumbers" type="checkbox" checked><span>Números dos mini pilares</span></label><label class="component-layer-opacity" for="miniPillarNumbersOpacity">Opacidade <input id="miniPillarNumbersOpacity" type="range" min="15" max="100" value="100" step="5" aria-label="Opacidade dos números dos mini pilares"><output id="miniPillarNumbersOpacityValue" for="miniPillarNumbersOpacity">100%</output></label></div>
+        </div>
         <div id="dicomLayerControl" class="dicom-main-layer" hidden>
           <label class="simple-toggle"><input id="dicomVisibleToggle" type="checkbox" checked><span>Tomografia 3D</span></label>
           <label class="range-label" for="dicomOpacityRange">Opacidade do conjunto</label>
@@ -91,22 +96,23 @@
         <p class="help">A gengiva é detectada pelo nome do arquivo quando possível. Confirme o tipo de cada camada: a marcada como Gengiva será a base da altura, do relevo e do percurso da estrutura.</p>
         <label id="unitConfirmRow" class="simple-toggle"><input id="unitConfirm" type="checkbox" checked disabled><span>STL em mm (assumido pelo projeto)</span></label>
         <p id="unitConfirmHint" class="unit-confirm-hint" role="status" hidden>STL não possui unidade codificada. O projeto assume mm; desmarque se o scanner tiver exportado em outra unidade.</p>
-        <p class="help">O STL não codifica unidade. O ExoArc assume mm por padrão; confirme a exportação do scanner e desmarque se necessário.</p>
+        <p class="help">O STL não codifica unidade. O ExoArc assume mm por padrão; revise a escala quando necessário.</p>
         <a class="credit" href="./ATRIBUICAO_MODELO.md" target="_blank" rel="noopener noreferrer">Créditos do modelo anatômico</a>
       </section>
     </aside>
 
     <section class="viewport-wrap" aria-label="Visualizador 3D">
       <nav class="side-rail side-rail-left" aria-label="Ferramentas do modelo">
-        <button type="button" class="active" data-side-action="source" aria-controls="modelPanel" aria-expanded="true" title="Importar modelo"><span aria-hidden="true">⇧</span><small>Importar</small></button>
-        <button type="button" data-side-action="layers" aria-controls="modelPanel" title="Camadas visíveis"><span aria-hidden="true">◫</span><small>Camadas</small></button>
-        <button type="button" data-side-action="views" aria-controls="modelPanel" title="Vistas do modelo"><span aria-hidden="true">◉</span><small>Vistas</small></button>
-        <button type="button" data-side-action="jaw" aria-controls="modelPanel" title="Abertura da boca"><span aria-hidden="true">⌒</span><small>Boca</small></button>
-        <button type="button" data-side-action="dicom" aria-controls="modelPanel" title="Abrir tomografia"><span aria-hidden="true">◉</span><small>Tomografia</small></button>
+        <button type="button" data-side-action="source" aria-controls="modelPanel" aria-expanded="false" title="Importar modelo"><span aria-hidden="true">⇧</span><small>Importar</small></button>
+        <button type="button" data-side-action="layers" aria-controls="modelPanel" aria-expanded="false" title="Camadas visíveis"><span aria-hidden="true">◫</span><small>Camadas</small></button>
+        <button type="button" data-side-action="views" aria-controls="modelPanel" aria-expanded="false" title="Vistas do modelo"><span aria-hidden="true">◉</span><small>Vistas</small></button>
+        <button type="button" data-side-action="jaw" aria-controls="modelPanel" aria-expanded="false" title="Abertura da boca"><span aria-hidden="true">⌒</span><small>Boca</small></button>
+        <button type="button" data-side-action="dicom" aria-controls="modelPanel" aria-expanded="false" title="Abrir tomografia"><span aria-hidden="true">◉</span><small>Tomografia</small></button>
       </nav>
       <nav class="side-rail side-rail-right" aria-label="Ferramentas de planejamento">
-        <button type="button" data-side-action="pins" aria-controls="planningPanel" title="Parafusos"><span aria-hidden="true">⌖</span><small>Parafusos</small></button>
-        <button type="button" class="active" data-side-action="structure" aria-controls="planningPanel" aria-expanded="true" title="Dimensões da estrutura"><span aria-hidden="true">▱</span><small>Estrutura</small></button>
+        <button type="button" data-side-action="planning" aria-controls="planningPanel" aria-expanded="false" title="Planejamento"><svg class="side-rail-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="10.2" r="5.6" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.55"/><path d="M9.4 15.2v2.1a1.5 1.5 0 0 0 1.5 1.5h2.2a1.5 1.5 0 0 0 1.5-1.5v-2.1M10.2 21h3.6" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><path d="M12 7.4v5.6M9.6 10.2h4.8" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.7" stroke-linecap="round"/></svg><small>Planejamento</small></button>
+        <button type="button" data-side-action="pins" aria-controls="planningPanel" aria-expanded="false" title="Parafusos"><svg class="side-rail-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7.2 3.4h9.6c.7 0 1.2.5 1.2 1.2v1.6c0 .8-.5 1.5-1.3 1.7l-1.9.6v8.2L12 21l-2.8-4.3V8.5l-1.9-.6C6.5 7.7 6 7 6 6.2V4.6c0-.7.5-1.2 1.2-1.2Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9.6 5.6h4.8M9.2 10.4l5.6-1M9.2 13.3l5.6-1M9.5 16.1l5-.9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><small>Parafusos</small></button>
+        <button type="button" data-side-action="structure" aria-controls="planningPanel" aria-expanded="false" title="Dimensões da estrutura"><span aria-hidden="true">▱</span><small>Estrutura</small></button>
         <button type="button" data-side-action="curve" aria-controls="planningPanel" title="Curvas da estrutura"><span aria-hidden="true">⌁</span><small>Curvas</small></button>
         <button type="button" data-side-action="fit" aria-controls="planningPanel" title="Encaixe e furos"><span aria-hidden="true">◎</span><small>Encaixe</small></button>
         <button type="button" data-side-action="position" aria-controls="planningPanel" title="Posição da estrutura"><span aria-hidden="true">✥</span><small>Posição</small></button>
@@ -114,13 +120,14 @@
       </nav>
       <div class="viewport-toolbar">
         <div class="tool-group" role="toolbar" aria-label="Ferramentas 3D">
-          <button class="tool active" data-tool="select" aria-label="Selecionar" title="Selecionar"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-7 1-3 7z"/></svg><span class="sr-only">Selecionar</span></button>
-          <button class="tool" data-tool="screw" aria-label="Inserir parafuso" title="Inserir parafuso"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l4-2 3 3-4 4-3-3zM7 9l9 9 3 1-1-3-9-9M10 10l3-3M13 13l3-3M16 16l3-3"/></svg><span class="sr-only">Inserir parafuso</span></button>
-          <button class="tool" data-tool="miniPillar" aria-label="Posicionar mini pilar na anatomia" title="Posicionar mini pilar na anatomia"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l2 3-2 3v3l3 5v3H6v-3l3-5V9L7 6zM7 6h10M9 12h6M6 20h12"/></svg><span class="sr-only">Posicionar mini pilar</span></button>
-          <button class="tool" data-tool="reposition" aria-label="Mover na arcada" title="Mover na arcada"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg><span class="sr-only">Mover na arcada</span></button>
-          <button class="tool" data-tool="rotate" aria-label="Inclinar" title="Inclinar"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a8 8 0 1 0 1 5M20 3v5h-5M12 8v5l3 2"/></svg><span class="sr-only">Inclinar</span></button>
-          <button type="button" class="tool" id="dicomSelectionQuick" hidden aria-pressed="false" aria-label="Selecionar camadas DICOM e STL" title="Selecionar camadas DICOM e STL"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v2H7v4H5zM13 5h6v6h-2V7h-4zM5 13h2v4h4v2H5zM17 13h2v6h-6v-2h4zM9 9h6v6H9z"/></svg><span class="sr-only">Selecionar camadas</span></button>
-          <button type="button" class="tool" data-tool="ruler" aria-pressed="false" aria-label="Régua" title="Régua"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16L16 3l5 5L8 21zM12 7l2 2M9 10l2 2M6 13l2 2M15 4l2 2"/></svg><span class="sr-only">Régua</span></button>
+          <button class="tool active" data-tool="select" aria-label="Selecionar" title="Selecionar"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 3.8 18.6 11.4l-6.1 1.5-2.8 6.3-4.5-15.4Z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="sr-only">Selecionar</span></button>
+          <button class="tool" data-tool="screw" aria-label="Inserir parafuso" title="Inserir parafuso"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 3.8 8 2.6a1.1 1.1 0 0 1 1.2.2l2.1 2.1a1.1 1.1 0 0 1 .2 1.2l-.7 1.7 7.4 7.4 1.4 3.4-3.4-1.4-7.4-7.4-1.7.7a1.1 1.1 0 0 1-1.2-.2L3.8 8.2a1.1 1.1 0 0 1-.2-1.2l1.6-3.2Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10.4 12.6 13 10M12.6 14.8l2.6-2.6M14.8 17l2.2-2.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span class="sr-only">Inserir parafuso</span></button>
+          <button class="tool" data-tool="miniPillar" aria-label="Posicionar mini pilar na anatomia" title="Posicionar mini pilar na anatomia"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9.4 4.2h5.2l1.4 4.8H8l1.4-4.8Z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M7.2 9h9.6v2.2a1.2 1.2 0 0 1-1.2 1.2H8.4a1.2 1.2 0 0 1-1.2-1.2V9Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8.8 12.4h6.4l2.2 6.8H6.6l2.2-6.8Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5.5 19.6h13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="sr-only">Posicionar mini pilar</span></button>
+          <button class="tool" data-tool="reposition" aria-label="Mover na arcada" title="Mover na arcada"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4.2v15.6M4.2 12h15.6" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><polygon points="12,2.4 9.6,5.8 14.4,5.8" fill="currentColor"/><polygon points="12,21.6 9.6,18.2 14.4,18.2" fill="currentColor"/><polygon points="2.4,12 5.8,9.6 5.8,14.4" fill="currentColor"/><polygon points="21.6,12 18.2,9.6 18.2,14.4" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor" fill-opacity="0.26" stroke="currentColor" stroke-width="1.4"/></svg><span class="sr-only">Mover na arcada</span></button>
+          <button class="tool" data-tool="rotate" aria-label="Inclinar" title="Inclinar"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M19.2 8.4A8 8 0 1 0 20 13.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><polygon points="20.4,4.2 15.6,7.4 20.6,9.4" fill="currentColor"/></svg><span class="sr-only">Inclinar</span></button>
+          <button type="button" class="tool" id="dicomSelectionQuick" hidden aria-pressed="false" aria-label="Selecionar camadas DICOM e STL" title="Selecionar camadas DICOM e STL"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8.5" y="8.5" width="7" height="7" rx="1.4" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 9V5.8A1.3 1.3 0 0 1 5.8 4.5H9M15 4.5h3.2a1.3 1.3 0 0 1 1.3 1.3V9M4.5 15v3.2a1.3 1.3 0 0 0 1.3 1.3H9M15 19.5h3.2a1.3 1.3 0 0 0 1.3-1.3V15" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg><span class="sr-only">Selecionar camadas</span></button>
+          <button type="button" class="tool" data-tool="ruler" aria-pressed="false" aria-label="Régua" title="Régua"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.2 15.6 15.6 4.2a1.4 1.4 0 0 1 2 0l2.2 2.2a1.4 1.4 0 0 1 0 2L8.4 19.8a1.4 1.4 0 0 1-2 0l-2.2-2.2a1.4 1.4 0 0 1 0-2Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M13.5 6.3 15.3 8.1M10.8 9l2.4 2.4M8.1 11.7l1.8 1.8M5.8 14l2.2 2.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span class="sr-only">Régua</span></button>
+          <button type="button" class="tool tool-delete" id="deleteSelectedTool" hidden aria-label="Excluir componente selecionado" title="Excluir componente selecionado"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6.4 7.5h11.2l-.9 11.4a1.8 1.8 0 0 1-1.8 1.6H9.1a1.8 1.8 0 0 1-1.8-1.6L6.4 7.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M4.5 7.5h15M9.5 7.5V5.2a1.2 1.2 0 0 1 1.2-1.2h2.6a1.2 1.2 0 0 1 1.2 1.2v2.3M10.2 11.5v5.2M13.8 11.5v5.2" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg><span class="sr-only">Excluir componente selecionado</span></button>
         </div>
         <div class="floating-pills" aria-label="Atalhos de visualização">
           <button type="button" class="pill-toggle" id="pillCrossSection" aria-pressed="false">Corte 2D</button>
@@ -140,7 +147,19 @@
       </section>
 
       <div id="viewport" class="viewport"></div>
-      <button type="button" id="quickBuildPlate" class="quick-build" hidden>Gerar prévia da estrutura</button>
+      <button type="button" id="quickBuildPlate" class="quick-build" hidden>Gerar estrutura</button>
+      <div id="buildProgressPill" class="build-progress-pill" role="status" aria-live="polite" hidden>
+        <div class="build-progress-head">
+          <span id="buildProgressStage" class="build-progress-stage">Calculando estrutura…</span>
+          <strong id="buildProgressPercent" class="build-progress-percent">0%</strong>
+        </div>
+        <div id="buildProgressBar" class="build-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="buildProgressFill" class="build-progress-fill" style="width:0%"></div>
+        </div>
+        <div class="build-progress-foot">
+          <span id="buildProgressEta" class="build-progress-eta">Estimando tempo…</span>
+        </div>
+      </div>
       <div id="dicomTransformControls" class="dicom-transform-controls" hidden aria-label="Movimentação independente das camadas">
         <span class="dicom-transform-icon" aria-hidden="true">⇆</span>
         <strong class="sr-only">Movimentar camada</strong>
@@ -163,33 +182,40 @@
           <span id="dicomStageStatusMount"></span>
           <span id="dicomStageAdjustMount"></span>
           <section class="dicom-layer-stack" aria-label="Camadas anatômicas">
-            <div class="dicom-layer-heading"><strong>Visualizações e anotações</strong><label class="dicom-layer-lock" title="Impede alterações acidentais nas camadas"><input id="dicomLayerLock" type="checkbox" checked><span>Fixar camadas</span></label></div>
-            <label class="dicom-layer-option" data-layer="bone"><input id="dicomBoneLayer" type="checkbox" checked><span>Contorno principal · derivado por limiar</span></label>
-            <label class="dicom-layer-option" data-layer="soft"><input id="dicomSoftTissueLayer" type="checkbox"><span>Contorno adicional · derivado por limiar</span></label>
-            <label class="dicom-layer-option" data-layer="scan"><input id="dicomModelLayer" type="checkbox" disabled><span>Escaneamento intraoral · sem STL</span></label>
-            <label class="dicom-layer-option" data-layer="nerve"><input id="dicomNerveLayer" type="checkbox" disabled><span>Traçado manual · sem pontos</span></label>
-            <label class="dicom-soft-opacity" for="dicomSoftOpacity"><span>Opacidade do contorno adicional</span><input id="dicomSoftOpacity" type="range" min="0" max="1" step="0.01" value="0.24"><output id="dicomSoftOpacityValue">24%</output></label>
-            <div class="dicom-layer-actions">
-              <select id="dicomAlignTarget" aria-label="Camada que será movimentada"><option value="dicom">Mover tomografia</option><option value="stl-group">Mover conjunto de STLs</option></select>
-              <select id="dicomAlignMode" aria-label="Modo de alinhamento"><option value="translate">Transladar</option><option value="rotate">Girar</option></select>
-              <button type="button" id="dicomAlignToggle" aria-label="Ativar alinhamento manual">Alinhar</button>
-              <button type="button" id="dicomImportScan">Importar escaneamento STL</button>
-              <button type="button" id="dicomConfirmScanMm" disabled>Confirmar STL em mm</button>
-              <button type="button" id="dicomRegisterScan" disabled>Registrar por 3 pares</button>
-              <button type="button" id="dicomCancelRegistration" hidden>Cancelar registro</button>
-              <button type="button" id="dicomConfirmRegistration" hidden>Aplicar alinhamento conferido</button>
+            <div class="dicom-layer-heading"><strong>Camadas</strong><label class="dicom-layer-lock" title="Impede alterações acidentais nas camadas"><input id="dicomLayerLock" type="checkbox" checked><span>Fixar</span></label></div>
+            <div class="dicom-layer-options">
+              <label class="dicom-layer-option" data-layer="bone"><input id="dicomBoneLayer" type="checkbox" checked><span>Osso</span></label>
+              <label class="dicom-layer-option" data-layer="soft"><input id="dicomSoftTissueLayer" type="checkbox"><span>Tecido mole</span></label>
+              <label class="dicom-layer-option" data-layer="scan"><input id="dicomModelLayer" type="checkbox" disabled><span>Escaneamento STL</span></label>
+              <label class="dicom-layer-option" data-layer="nerve"><input id="dicomNerveLayer" type="checkbox" disabled><span>Canal manual</span></label>
+            </div>
+            <label class="dicom-soft-opacity" for="dicomSoftOpacity"><span>Opacidade do tecido mole</span><input id="dicomSoftOpacity" type="range" min="0" max="1" step="0.01" value="0.24"><output id="dicomSoftOpacityValue">24%</output></label>
+            <div class="dicom-layer-actions dicom-primary-actions">
+              <button type="button" id="dicomImportScan">Importar STL</button>
+              <button type="button" id="dicomAlignToggle" aria-label="Ativar alinhamento manual">Alinhar camadas</button>
               <button type="button" id="dicomOpenSlices">Abrir cortes 2D</button>
-              <button type="button" id="dicomTraceNerve">Traçar referência do canal · manual</button>
             </div>
-            <small id="dicomRegistrationGuide">Importe o STL da mesma arcada, confirme a unidade e marque três referências nas coroas do escaneamento e do DICOM; depois confira três pares diferentes.</small>
-            <output id="dicomRegistrationStatus" role="status" aria-live="polite">Abra a tomografia e importe o escaneamento intraoral para iniciar.</output>
-            <output id="dicomPatientMatch" class="dicom-patient-match" data-state="unknown" role="status" aria-live="polite">Correspondência do paciente: aguardando DICOM e STLs.</output>
-            <div class="dicom-layer-actions dicom-nerve-actions">
-              <button type="button" id="nerveUndo">Desfazer ponto</button>
-              <button type="button" id="nerveClear">Limpar traçado</button>
-              <output id="nervePointCount">Traçado manual · não é detecção automática</output>
-            </div>
-            <small id="dicomLayerHint">Ative a camada estimada de tecido mole para ver o contorno externo translúcido com o osso por baixo. O escaneamento intraoral precisa ser registrado para sobrepor as coroas.</small>
+            <details class="dicom-advanced">
+              <summary>Mais ferramentas</summary>
+              <div class="dicom-layer-actions">
+                <select id="dicomAlignTarget" aria-label="Camada que será movimentada"><option value="dicom">Mover tomografia</option><option value="stl-group">Mover conjunto de STLs</option></select>
+                <select id="dicomAlignMode" aria-label="Modo de alinhamento"><option value="translate">Transladar</option><option value="rotate">Girar</option></select>
+                <button type="button" id="dicomConfirmScanMm" disabled>Confirmar STL em mm</button>
+                <button type="button" id="dicomRegisterScan" disabled>Registrar 3 pares</button>
+                <button type="button" id="dicomCancelRegistration" hidden>Cancelar registro</button>
+                <button type="button" id="dicomConfirmRegistration" hidden>Aplicar alinhamento</button>
+                <button type="button" id="dicomTraceNerve">Traçar canal</button>
+              </div>
+              <small id="dicomRegistrationGuide">Importe o STL da mesma arcada, confirme a unidade e marque três referências nas coroas do escaneamento e do DICOM.</small>
+              <output id="dicomRegistrationStatus" role="status" aria-live="polite">Abra a tomografia e importe o escaneamento intraoral para iniciar.</output>
+              <output id="dicomPatientMatch" class="dicom-patient-match" data-state="unknown" role="status" aria-live="polite">Correspondência do paciente: aguardando DICOM e STLs.</output>
+              <div class="dicom-layer-actions dicom-nerve-actions">
+                <button type="button" id="nerveUndo">Desfazer ponto</button>
+                <button type="button" id="nerveClear">Limpar traçado</button>
+                <output id="nervePointCount">Traçado manual · não é detecção automática</output>
+              </div>
+              <small id="dicomLayerHint">O tecido mole é uma estimativa visual. O escaneamento intraoral precisa ser registrado para sobrepor as coroas.</small>
+            </details>
           </section>
           <div class="dicom-stage-body-actions"><button type="button" id="dicomStageImport">Trocar exame</button><button type="button" id="closeDicomStage">Voltar ao modelo</button></div>
         </div>
@@ -201,6 +227,17 @@
         </div>
         <div id="dicomSliceDockContent" class="dicom-slice-dock-content"></div>
       </aside>
+      <div id="dicomViewPicker" class="dicom-view-picker" hidden aria-label="Escolher visualização da tomografia">
+        <label for="dicomViewPickerSelect">Mostrar</label>
+        <select id="dicomViewPickerSelect" aria-label="Visualização da tomografia">
+          <option value="composite">3D + cortes</option>
+          <option value="3d">Vista 3D</option>
+          <option value="2d">Cortes 2D</option>
+          <option value="axial">Axial</option>
+          <option value="coronal">Coronal</option>
+          <option value="sagittal">Sagital</option>
+        </select>
+      </div>
       <span class="ruler-point" id="rulerPointA" aria-hidden="true" hidden>A</span>
       <span class="ruler-point" id="rulerPointB" aria-hidden="true" hidden>B</span>
 
@@ -228,6 +265,19 @@
         <span><i class="dot contact"></i>Invasão da gengiva maior que 0,05 mm</span>
       </div>
 
+      <div class="thickness-legend" id="gingivaThicknessLegend" hidden aria-live="polite">
+        <strong>Mapa de espessura da gengiva</strong>
+        <div class="thickness-gradient" aria-hidden="true"></div>
+        <div class="thickness-gradient-labels"><span id="gingivaThicknessLegendMin">—</span><span>intermediária</span><span id="gingivaThicknessLegendMax">—</span></div>
+        <small id="gingivaThicknessLegendCoverage">As cores representam a espessura medida em cada ponto.</small>
+      </div>
+      <div class="gingiva-hover-readout" id="gingivaHoverReadout" hidden aria-live="polite">
+        <span>Medida da espessura</span>
+        <strong id="gingivaHoverReadoutValue">—</strong>
+        <small id="gingivaHoverReadoutSource">Gengiva externa → superfície interna</small>
+        <small>Linha amarela = trajeto medido</small>
+      </div>
+
       <div class="viewport-footer">
         <div id="viewportFooterControls" class="viewport-footer-controls">
           <div id="quickStructureControls" class="quick-structure-controls" hidden>
@@ -247,9 +297,9 @@
           <button type="button" id="dicomRegisterFooter" class="dicom-footer-toggle" hidden title="Alinhar o conjunto de STLs usando referências correspondentes no DICOM">Alinhar STL ↔ DICOM</button>
           <button type="button" id="dicomAutoAlign" class="dicom-footer-toggle" hidden>Encaixe automático</button>
           <button type="button" id="dicomUndoAutoAlign" class="dicom-footer-toggle" hidden>Desfazer encaixe</button>
+          <button type="button" id="gingivaThicknessFooterToggle" class="dicom-footer-toggle" aria-pressed="false" title="Mapa estimado. Shift + clique num ponto para conferir em corte DICOM alinhado.">Mapa de espessura</button>
           <output id="dicomAlignmentBadge" class="dicom-alignment-badge" hidden role="status">Alinhamento pendente</output>
         </div>
-        <div class="viewport-footer-status"><span id="meshInfo"></span><span id="scaleStatus"></span></div>
       </div>
       <section id="dicomRegistrationDock" class="dicom-registration-dock" hidden aria-label="Registro do STL na tomografia">
         <strong>Alinhamento por referências</strong>
@@ -264,13 +314,22 @@
       </section>
     </section>
 
-    <aside class="sidebar right-panel" id="planningPanel" aria-label="Ferramentas de planejamento">
+    <aside class="sidebar right-panel" id="planningPanel" data-active-context="planning" aria-label="Ferramentas de planejamento">
       <div class="mobile-quick-row"><button id="mobileSizeJump" class="mobile-measures" type="button"><span>Largura <strong id="mobileWidthValue">4 mm</strong></span><span>Espessura <strong id="mobileThicknessValue">1,5 mm</strong></span><b>Ajustar</b></button><button id="mobileModelJump" class="mobile-model-jump" type="button" aria-label="Ir aos controles do modelo, boca e camadas">Modelo</button></div>
       <div class="inspector-head"><div><h1>Planejamento</h1><p>Edite medidas e confira a prévia 3D.</p></div><span class="unit-badge">mm</span></div>
-      <section id="gingivaThicknessQuickCard" class="gingiva-thickness-quick-card" aria-live="polite" title="A espessura só é calculada quando existem duas superfícies reais para comparar. Um STL único normalmente contém apenas uma superfície.">
+      <section id="gingivaThicknessQuickCard" class="gingiva-thickness-quick-card" aria-live="polite" title="A espessura é calculada comparando a gengiva externa com uma superfície interna real do DICOM/SEG ou com um STL ósseo alinhado.">
         <div class="gingiva-thickness-quick-head"><strong>Espessura da gengiva</strong><span aria-hidden="true">mm</span></div>
-        <p id="gingivaThicknessQuickStatus">Aguardando STL de gengiva e, para medir, uma superfície interna real do DICOM.</p>
+        <p id="gingivaThicknessQuickStatus">Aguardando STL de gengiva e, para medir, uma superfície interna real do DICOM/SEG ou um STL ósseo alinhado.</p>
+        <button type="button" id="gingivaStlConfirm" class="gingiva-confirm-button" hidden>Confirmar alinhamento dos STLs</button>
       </section>
+      <section id="automaticPlanningCard" class="automatic-planning-card" aria-live="polite">
+        <div class="automatic-planning-head"><strong>Análise automática</strong><span id="automaticPlanningBadge" class="automatic-planning-badge pending">Aguardando dados</span></div>
+        <p id="automaticPlanningSummary">Carregue as superfícies do caso para que a análise seja preenchida automaticamente.</p>
+        <div id="automaticPlanningChecks" class="automatic-planning-checks"></div>
+        <small id="automaticPlanningNext" class="automatic-planning-next">Próximo passo: importar a gengiva e a superfície interna.</small>
+      </section>
+      <section id="selectedPlanningCard" class="selected-planning-card" hidden aria-live="polite"></section>
+      <section id="planningReviewTable" class="planning-review-table" aria-live="polite"></section>
       <div class="inspector-tabs" role="tablist" aria-label="Etapa de edição">
         <button id="structureTab" role="tab" aria-controls="structureView" aria-selected="true" data-panel-tab="structure">Estrutura</button>
         <button id="pinsTab" role="tab" aria-controls="pinsView" aria-selected="false" data-panel-tab="pins">Parafusos</button>
@@ -279,6 +338,10 @@
         <section id="structureView" role="tabpanel" aria-labelledby="structureTab"></section>
         <section id="pinsView" role="tabpanel" aria-labelledby="pinsTab" hidden>
           <div class="inspector-section-head"><h2>Parafusos e pontos</h2><p>Selecione um parafuso ou clique na superfície para adicionar.</p></div>
+          <section id="selectedComponentActions" class="selected-component-actions" hidden aria-live="polite">
+            <div class="selected-component-copy"><span>Componente selecionado</span><strong id="selectedComponentLabel">—</strong></div>
+            <button id="deleteSelectedComponent" type="button" class="danger-button">Excluir componente</button>
+          </section>
           <button id="quickInsertPin" class="secondary-button full-button">Inserir parafuso na arcada</button>
           <label class="field-row screw-insert-preset-row"><span>Modelo para novos parafusos</span><select id="screwInsertPreset" aria-label="Modelo de parafuso para novos parafusos"><option value="catalog:2424034">2424034 · H12 mm</option></select></label>
           <p class="help">A escolha vale para os próximos parafusos inseridos. O padrão continua sendo 2424034, 2,4 mm × 12 mm.</p>
@@ -297,7 +360,7 @@
               <p class="help">Com o mini pilar selecionado, use <strong>Mover na arcada</strong> ou <strong>Inclinar</strong> na barra de ferramentas superior. A estrutura fica pendente até você gerar novamente.</p>
               <button id="repositionMiniPillar" type="button" class="secondary-button">Reposicionar na anatomia</button>
               <button id="rotateMiniPillar" type="button" class="secondary-button">Girar mini pilar no 3D</button>
-              <button id="removeMiniPillar" type="button" class="secondary-button">Excluir mini pilar selecionado</button>
+              <button id="removeMiniPillar" type="button" class="danger-button full-button">Excluir mini pilar selecionado</button>
               <p class="help">Dimensões da prévia paramétrica: confirme com o desenho técnico antes de fabricar.</p>
             </div>
           </section>
@@ -387,22 +450,25 @@
             <div class="field-row"><label for="pointRole">Função do ponto</label><select id="pointRole"><option value="fixation">Fixação / furo</option><option value="support">Apoio elevado</option></select></div>
             <div class="view-grid"><button id="earlierPoint">Antes no percurso</button><button id="laterPoint">Depois no percurso</button></div>
             <button id="repositionPin" class="secondary-button full-button" disabled>Escolher nova posição</button>
-            <button id="removePin" class="ghost-button full-button" disabled>Excluir parafuso selecionado</button>
+            <button id="removePin" class="danger-button full-button" disabled>Excluir parafuso selecionado</button>
           </section>
           <p class="help">Pinos e medidas ilustrativos para planejamento. O encaixe e a fabricação ainda não foram validados.</p>
         </section>
       </div>
       <div class="inspector-footer">
         <p class="help">Revisão profissional obrigatória: confira arquivos, estruturas, alinhamento, marcações e medidas antes de qualquer uso clínico ou fabricação. Os erros medidos em pontos não garantem a precisão em toda a anatomia.</p>
+        <label class="simple-toggle clinical-review-toggle"><input id="professionalReviewAcknowledged" type="checkbox"><span>Revisão profissional registrada para este caso</span></label>
+        <div id="clinicalGateStatus" class="clinical-gate-status blocked" role="status">Gere a prévia para executar os gates de fabricação.</div>
         <div id="footerState" class="footer-state" role="status">Adicione pinos ou use o exemplo para começar.</div>
         <div class="footer-actions"><button id="buildPlate" class="review-button">Gerar prévia</button><button id="exportPlate" class="secondary-button" disabled>Baixar STL de estudo</button></div>
+        <button id="exportManufacturingPlate" class="manufacturing-export-button" disabled>Baixar STL para fabricação (gate digital)</button>
         <button id="exportStudyPlate" class="study-export-button" disabled>Baixar STL de estudo (com aviso)</button>
       </div>
     </aside>
   </main>
   <div id="toast" class="toast" role="status"></div>
 </div>
-<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/","./geometry-deps/node_modules/three/build/three.module.js":"./vendor/three/build/three.module.js","./geometry-deps/node_modules/three/examples/jsm/":"./vendor/three/examples/jsm/"}}</script>
 <dialog id="dicomExam" class="dicom-exam" aria-labelledby="dicomTitle">
   <header class="dicom-header">
     <div><h2 id="dicomTitle">Tomografia</h2><p>Visualizador de estudo · processamento local</p></div>
@@ -447,8 +513,50 @@
     </div>
   </div>
 </dialog>
-    <script type="module" src="./app.js?v=120"></script>
-    <script type="module" src="./dicom-view.mjs?v=91"></script>
-<script type="module" src="./editor-case.bundle.js?v=5"></script>
+<div id="caseLoadingOverlay" class="case-loading-overlay" role="dialog" aria-modal="true" aria-labelledby="caseLoadingTitle" aria-live="polite" hidden>
+  <div class="case-loading-stage">
+    <div class="skull-wireframe-stage" aria-hidden="true">
+      <div class="skull-orbit-ring"></div>
+      <div class="skull-wireframe-rig">
+        <img class="skull-render-img" src="./assets/loading-skull-translucent.png?v=2" alt="" width="236" height="236" loading="eager" decoding="sync">
+      </div>
+    </div>
+    <div class="case-loading-card">
+      <div class="case-loading-top">
+        <div class="case-loading-heading">
+          <img class="case-loading-logo" src="./assets/exo-arc-logo-transparente.png?v=1" alt="ExoArc" width="114" height="30" loading="eager" decoding="sync">
+          <h2 id="caseLoadingTitle">Carregando projeto do paciente</h2>
+        </div>
+        <strong id="caseLoadingPercent" class="case-loading-percent">0%</strong>
+      </div>
+      <div id="caseLoadingBar" class="case-loading-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="caseLoadingFill" class="case-loading-fill" style="width:0%"></div>
+      </div>
+      <div class="case-loading-bottom">
+        <p id="caseLoadingStep" class="case-loading-step">Verificando acesso e buscando planejamento…</p>
+        <span id="caseLoadingMeta" class="case-loading-meta">Preparando…</span>
+      </div>
+      <div id="caseLoadingActions" class="case-loading-actions" hidden>
+        <button id="caseLoadingRetry" type="button" class="primary-button">Tentar novamente</button>
+        <a href="./portal.html" class="ghost-button">Voltar à central</a>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="systemConfirmOverlay" class="system-confirm-overlay" role="alertdialog" aria-modal="true" aria-labelledby="systemConfirmTitle" aria-describedby="systemConfirmMessage" hidden>
+  <div class="system-confirm-card">
+    <span id="systemConfirmKicker" class="system-confirm-kicker">ExoArc · Confirmação</span>
+    <h2 id="systemConfirmTitle">Confirmar ação</h2>
+    <p id="systemConfirmMessage" class="system-confirm-message"></p>
+    <p id="systemConfirmDetail" class="system-confirm-detail" hidden></p>
+    <div class="system-confirm-actions">
+      <button id="systemConfirmCancel" type="button" class="ghost-button">Cancelar</button>
+      <button id="systemConfirmOk" type="button" class="primary-button">Confirmar</button>
+    </div>
+  </div>
+</div>
+    <script type="module" src="./app.js?v=166"></script>
+    <script type="module" src="./dicom-view.mjs?v=94"></script>
+<script type="module" src="./editor-case.bundle.js?v=9"></script>
 </body>
 </html>

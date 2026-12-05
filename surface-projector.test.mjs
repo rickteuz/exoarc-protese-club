@@ -11,6 +11,20 @@ test('detects a scan triangle piercing the interior of a bar face',()=>{
   assert(hit&&Math.abs(hit[0])<=.1&&hit[1]===0&&hit[2]===0);
 });
 
+test('skips an exempt sleeve crossing but still finds a later bar crossing',()=>{
+  const project=createSurfaceProjector(new Float32Array([
+    -3,-1,0,-3,1,0,-2.9,0,0,
+    3,-1,0,3,1,0,3.1,0,0,
+  ]));
+  const vertices=new Float32Array([
+    -4,0,-1,-2,0,-1,-3,0,1,
+    2,0,-1,4,0,-1,3,0,1,
+  ]);
+  const hits=project.crossingPoints(vertices,[0,1,2,3,4,5],[0,0,0],1,point=>point[0]>0);
+  assert.equal(hits.length,1);
+  assert(hits[0][0]>0);
+});
+
 test('directional fit ignores a closer neighboring face and reports uncovered scan areas',()=>{
   const projector=createSurfaceProjector(new Float32Array([
     -2,0,-2, 2,0,-2, 0,0,2,

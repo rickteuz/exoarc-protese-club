@@ -21,3 +21,28 @@ assert.equal(orientation.steps.length, 3);
 const surface = buildFailureGuidance('Contato com a superfície do STL: folga mínima estimada -0.12 mm. Aumente o afastamento.');
 assert.equal(surface.actions[0][1], 'offset');
 assert.match(surface.title, /entrou na superfície/);
+
+const splitBore = buildFailureGuidance('A estrutura ficou desconectada em 2 partes.', [], {
+  kind: 'disconnected',
+  partCount: 2,
+  splitByBores: true,
+  nearestLabel: 'Parafuso 4',
+  nearestRole: 'fixation',
+  focusPoint: [1, 2, 3],
+});
+assert.match(splitBore.detail, /2 partes/);
+assert.match(splitBore.detail, /Parafuso 4/);
+assert.equal(splitBore.actions[0][1], 'width');
+assert.equal(splitBore.actions[1][1], 'hole');
+
+const detachedPillar = buildFailureGuidance('A estrutura ficou desconectada em 2 partes.', [], {
+  kind: 'disconnected',
+  partCount: 2,
+  splitByBores: false,
+  nearestLabel: 'Mini pilar 2',
+  nearestRole: 'miniPillar',
+  focusPoint: [4, 5, 6],
+});
+assert.match(detachedPillar.detail, /Mini pilar 2/);
+assert.match(detachedPillar.why, /mini pilar/i);
+assert.equal(detachedPillar.actions[0][1], 'pins');

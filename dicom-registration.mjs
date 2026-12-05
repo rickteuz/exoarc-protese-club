@@ -1,4 +1,4 @@
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import * as THREE from './vendor/three/build/three.module.js';
 
 export function fitDistanceForBox(size,fov,aspect,padding=1.1){
   const halfVertical=THREE.MathUtils.degToRad(fov/2),halfHorizontal=Math.atan(Math.tan(halfVertical)*Math.max(.01,aspect));

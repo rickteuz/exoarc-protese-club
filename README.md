@@ -16,6 +16,14 @@ Quando o caso contém uma camada STL explicitamente classificada como `Gengiva` 
 
 Consulte também [`SECURITY.md`](SECURITY.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) e o índice de [`docs/`](docs/README.md).
 
+Para os gates de fabricação, definições dimensionais, limites da medição gengival e separação entre STL de estudo e candidato de fabricação, consulte [`docs/CLINICAL_READINESS.md`](docs/CLINICAL_READINESS.md).
+
+O mapa de finalidade pretendida, registros de qualidade, gestão de risco e validação está em [`docs/REGULATORY_QUALITY.md`](docs/REGULATORY_QUALITY.md).
+
+O cartão **Análise automática** resume, sem alterar o fluxo atual, quais superfícies,
+alinhamento, espessura, componentes e prévia já estão disponíveis e aponta o próximo
+passo de revisão. As regras estão descritas em [`docs/AUTOMATIC_PLANNING.md`](docs/AUTOMATIC_PLANNING.md).
+
 ## Requisitos
 
 - Node.js 22 ou compatível com `node:test` e ES Modules.
@@ -55,7 +63,19 @@ Abra:
 - Editor: http://127.0.0.1:4175/
 - Central da clínica: http://127.0.0.1:4175/portal.html
 
-Não abra os HTMLs com `file://`. Para o portal, adicione as URLs locais e de produção em **Supabase → Auth → URL Configuration → Redirect URLs**.
+Não abra os HTMLs com `file://`. No projeto **ExoHG** (conexão HG Tech), configure em
+**Supabase → Auth → URL Configuration**:
+
+- **Site URL (produção):** `https://protese-club-exo-implant-cad.vercel.app/portal.html`
+- **Redirect URL (produção):** `https://protese-club-exo-implant-cad.vercel.app/portal.html`
+- **Redirect URL (desenvolvimento):** `http://127.0.0.1:4175/**`
+- **Redirect URL (desenvolvimento):** `http://localhost:4175/**`
+
+O **Site URL** é o destino padrão usado pelo Supabase quando a recuperação é
+disparada diretamente no painel. Se ele apontar para `localhost`, o e-mail de
+redefinição continuará chegando com um link local, mesmo com a aplicação
+publicada na Vercel. Solicitações iniciadas pelo portal passam explicitamente o
+endereço da página atual (`redirectTo`).
 
 ### Comandos disponíveis
 
@@ -114,8 +134,8 @@ Para operar e alterar o sistema, siga os runbooks [`docs/OPERATIONS.md`](docs/OP
 5. Antes de gerar a barra, use o ícone **Mini pilar** na barra rápida e clique na anatomia para posicionar cada peça. Cada uma recebe um rótulo **MP 1**, **MP 2** etc. no 3D e na lista.
 6. Selecione o mini pilar na lista ou no 3D. **Reposicionar na anatomia** ou o ícone **Mover na arcada** permite clicar/arrastar para outro ponto da mesma arcada; **Girar mini pilar no 3D** ou o ícone **Inclinar** permite arrastar os arcos de rotação para ajustar sua inclinação. Ajuste altura e diâmetros na mesma seção. Depois de confirmar os parafusos e mini pilares, clique em **Gerar estrutura**. A barra seguirá também os pontos dos mini pilares e incorporará seus encaixes. Qualquer alteração posterior exige nova geração antes de exportar.
    Para excluir uma peça, selecione o parafuso ou mini pilar no 3D ou na lista e use **Excluir parafuso selecionado** ou **Excluir mini pilar selecionado** no painel Parafusos. Os números restantes são reorganizados imediatamente na lista e no 3D. A prévia da estrutura é atualizada ou marcada para nova geração; revise-a antes de exportar. **Desfazer** recupera a peça excluída.
-7. Revise folga, contato, orientação e o relatório geométrico. O perfil visual usa as cotas legíveis de 12,9 mm, Ø4 mm e Ø4,8 mm do desenho fornecido; não substitui o CAD do fabricante. As medidas paramétricas dos mini pilares continuam provisórias e requerem conferência com o desenho técnico e a peça física. A prévia é gerada mesmo quando um cruzamento com a gengiva é detectado, mas o cruzamento é marcado e bloqueia a exportação do STL de estudo até a correção.
-8. Exporte somente depois da revisão profissional. O STL de estudo contém a barra e os encaixes, sem a anatomia, os parafusos ou os corpos dos mini pilares exibidos separadamente na prévia.
+7. Revise folga, contato, orientação, espessura gengival e o gate digital de fabricação. O perfil visual usa as cotas legíveis de 12,9 mm, Ø4 mm e Ø4,8 mm do desenho fornecido; não substitui o CAD do fabricante. As medidas paramétricas dos mini pilares permanecem bloqueadas para fabricação até a conferência do desenho técnico controlado e da peça física. A prévia é gerada mesmo quando um cruzamento com a gengiva é detectado, mas o cruzamento é marcado e bloqueia a exportação do candidato de fabricação.
+8. Exporte somente depois da revisão profissional. **Baixar STL de estudo** mantém o fluxo exploratório. **Baixar STL para fabricação (gate digital)** só é habilitado quando os requisitos digitais passam; o arquivo continua marcado como candidato e não como aprovação clínica. O STL contém a barra e os encaixes, sem a anatomia, os parafusos ou os corpos dos mini pilares exibidos separadamente na prévia.
 
 Na exportação, o arquivo STL é reaberto por um verificador independente que compara a contagem de triângulos, fechamento, orientação e volume com a prévia. Uma falha bloqueia o download; isso é uma verificação digital de consistência, não uma aprovação clínica ou de fabricação.
 

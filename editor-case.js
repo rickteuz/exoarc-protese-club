@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, EXO_R2_API_URL } from './editor-config.generated.js';
+import { createCaseProgressTracker, formatBytesPtBr } from './case-loading-progress.mjs';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true },
@@ -8,6 +9,72 @@ const params = new URLSearchParams(location.search);
 const patientId = params.get('patient');
 const saveButton = document.querySelector('#savePatientCase');
 const saveStatus = document.querySelector('#caseSaveStatus');
+const loadingOverlay = document.querySelector('#caseLoadingOverlay');
+const loadingCard = loadingOverlay?.querySelector('.case-loading-card');
+const loadingTitle = document.querySelector('#caseLoadingTitle');
+const loadingPercent = document.querySelector('#caseLoadingPercent');
+const loadingMeta = document.querySelector('#caseLoadingMeta');
+const loadingBar = document.querySelector('#caseLoadingBar');
+const loadingFill = document.querySelector('#caseLoadingFill');
+const loadingStep = document.querySelector('#caseLoadingStep');
+const loadingActions = document.querySelector('#caseLoadingActions');
+const loadingRetry = document.querySelector('#caseLoadingRetry');
+const progressTracker = createCaseProgressTracker();
+let loadingHideTimer = 0;
+
+function showLoadingOverlay({ percent = 0, title, step, meta = '' } = {}) {
+  if (!loadingOverlay) return;
+  clearTimeout(loadingHideTimer);
+  document.body.classList.add('is-case-loading');
+  document.body.classList.remove('is-case-revealing');
+  loadingOverlay.hidden = false;
+  loadingOverlay.classList.remove('is-leaving');
+  loadingCard?.classList.remove('is-error');
+  if (loadingActions) loadingActions.hidden = true;
+  if (title && loadingTitle) loadingTitle.textContent = title;
+  if (step && loadingStep) loadingStep.textContent = step;
+  if (loadingMeta) loadingMeta.textContent = meta;
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  if (loadingPercent) loadingPercent.textContent = `${clamped}%`;
+  if (loadingFill) loadingFill.style.width = `${clamped}%`;
+  if (loadingBar) loadingBar.setAttribute('aria-valuenow', String(clamped));
+}
+
+function showLoadingError(message) {
+  if (!loadingOverlay) return;
+  clearTimeout(loadingHideTimer);
+  document.body.classList.add('is-case-loading');
+  document.body.classList.remove('is-case-revealing');
+  loadingOverlay.hidden = false;
+  loadingOverlay.classList.remove('is-leaving');
+  loadingCard?.classList.add('is-error');
+  if (loadingTitle) loadingTitle.textContent = 'Não foi possível carregar o projeto';
+  if (loadingStep) loadingStep.textContent = message || 'Falha ao carregar os dados do paciente.';
+  if (loadingMeta) loadingMeta.textContent = 'Carregamento interrompido';
+  if (loadingActions) loadingActions.hidden = false;
+}
+
+function hideLoadingOverlay() {
+  if (!loadingOverlay || loadingOverlay.hidden) return;
+  clearTimeout(loadingHideTimer);
+  // Let WebGL paint two stable frames with the restored patient anatomy before
+  // starting the layered GPU-composited reveal of the 3D scene and HUD.
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      loadingHideTimer = setTimeout(() => {
+        if (!loadingOverlay || loadingOverlay.hidden) return;
+        loadingOverlay.classList.add('is-leaving');
+        document.body.classList.remove('is-case-loading');
+        document.body.classList.add('is-case-revealing');
+        loadingHideTimer = setTimeout(() => {
+          loadingOverlay.hidden = true;
+          loadingOverlay.classList.remove('is-leaving');
+          document.body.classList.remove('is-case-revealing');
+        }, 980);
+      }, 160);
+    });
+  });
+}
 let clinic;
 let patient;
 let currentCase;
@@ -96,39 +163,118 @@ async function uploadObject(path, file, session) {
   }
 }
 
-async function downloadObject(asset, session) {
+async function downloadObject(asset, session, onProgress) {
+  const expectedSize = Number(asset.byte_size) || 0;
   if (asset.storage_provider === 'r2') {
     const response = await r2Request(`/v1/cases/${asset.case_id}/objects?path=${encodeURIComponent(asset.object_path)}`, {}, session);
-    return response.blob();
+    const headerSize = Number(response.headers.get('content-length')) || 0;
+    const total = headerSize || expectedSize;
+    if (response.body?.getReader) {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.byteLength;
+          onProgress?.(received, total || received);
+        }
+      }
+      onProgress?.(total || received, total || received);
+      return new Blob(chunks, { type: response.headers.get('content-type') || '' });
+    }
+    const blob = await response.blob();
+    onProgress?.(blob.size || total, blob.size || total);
+    return blob;
   }
   const { data, error } = await supabase.storage.from('exo-case-files').download(asset.object_path);
   if (error) throw error;
+  onProgress?.(data?.size || expectedSize, data?.size || expectedSize);
   return data;
 }
 
 async function loadSavedCase(session) {
   if (!currentCase) return;
+  const patientLabel = patient?.preferred_name || patient?.full_name || 'Paciente';
+  const caseTitle = currentCase.title ? `${patientLabel} · ${currentCase.title}` : patientLabel;
+  showLoadingOverlay({
+    percent: progressTracker.setStage(16),
+    title: caseTitle,
+    step: 'Listando arquivos salvos do planejamento…',
+    meta: 'Consultando repositório',
+  });
   const [assetResult] = await Promise.all([
     supabase.from('exo_case_assets').select('id,case_id,asset_type,object_path,storage_provider,file_name,byte_size,created_at').eq('clinic_id', clinic.id).eq('case_id', currentCase.id).order('created_at'),
   ]);
   if (assetResult.error) throw new Error('Não foi possível listar os arquivos deste planejamento.');
   const manifest = Array.isArray(currentCase.exo_arc_state?.assets) ? currentCase.exo_arc_state.assets : [];
+  const itemsToLoad = (assetResult.data || [])
+    .map((asset) => ({ asset, details: manifest.find((item) => item.objectPath === asset.object_path) }))
+    .filter((entry) => Boolean(entry.details));
+  const totalBytes = itemsToLoad.reduce((sum, { asset, details }) => sum + (Number(asset.byte_size) || Number(details.size) || 0), 0);
+  let downloadedBytesBefore = 0;
   const files = [];
-  for (const asset of assetResult.data || []) {
-    const details = manifest.find((item) => item.objectPath === asset.object_path);
-    if (!details) continue;
-    const blob = await downloadObject(asset, session);
+  for (let index = 0; index < itemsToLoad.length; index += 1) {
+    const { asset, details } = itemsToLoad[index];
+    const fileName = asset.file_name || details.name || `Arquivo ${index + 1}`;
+    const itemExpectedBytes = Number(asset.byte_size) || Number(details.size) || 0;
+    const stepText = `Baixando arquivo ${index + 1} de ${itemsToLoad.length} · ${fileName}`;
+    showLoadingOverlay({
+      percent: progressTracker.setDownloadProgress({ loadedBytes: downloadedBytesBefore, totalBytes, completedFiles: index, totalFiles: itemsToLoad.length }),
+      title: caseTitle,
+      step: stepText,
+      meta: totalBytes > 0 ? `${formatBytesPtBr(downloadedBytesBefore)} de ${formatBytesPtBr(totalBytes)}` : `${index}/${itemsToLoad.length} arquivos`,
+    });
+    const blob = await downloadObject(asset, session, (received) => {
+      const currentLoaded = downloadedBytesBefore + Math.min(received, itemExpectedBytes || received);
+      const percent = progressTracker.setDownloadProgress({ loadedBytes: currentLoaded, totalBytes, completedFiles: index, totalFiles: itemsToLoad.length });
+      showLoadingOverlay({
+        percent,
+        title: caseTitle,
+        step: stepText,
+        meta: totalBytes > 0 ? `${formatBytesPtBr(Math.min(currentLoaded, totalBytes))} de ${formatBytesPtBr(totalBytes)}` : `${index + 1}/${itemsToLoad.length} arquivos`,
+      });
+    });
+    downloadedBytesBefore += itemExpectedBytes || blob.size || 0;
     const file = new File([blob], asset.file_name || details.name, { type: details.mimeType || blob.type, lastModified: details.lastModified || Date.now() });
-      files.push({ ...details, objectPath: asset.object_path, file });
+    files.push({ ...details, objectPath: asset.object_path, file });
   }
   const dicomMetadata = manifest.find((item) => item.kind === 'dicom');
-  if (dicomMetadata) window.exoDicomPersistence?.openArchive?.(files.find((item) => item.kind === 'dicom')?.file, dicomMetadata.seriesIndex || 0, dicomMetadata.objectPath || null);
+  if (dicomMetadata) {
+    showLoadingOverlay({
+      percent: progressTracker.setStage(82),
+      title: caseTitle,
+      step: 'Abrindo exame DICOM vinculado…',
+      meta: 'Preparando cortes 2D e 3D',
+    });
+    window.exoDicomPersistence?.openArchive?.(files.find((item) => item.kind === 'dicom')?.file, dicomMetadata.seriesIndex || 0, dicomMetadata.objectPath || null);
+  }
+  showLoadingOverlay({
+    percent: progressTracker.setStage(86),
+    title: caseTitle,
+    step: 'Montando camadas 3D no visualizador…',
+    meta: `${files.filter((item) => item.kind !== 'dicom').length} malha(s) STL`,
+  });
   await window.protese3D?.restoreCaseAssets?.(files.filter((item) => item.kind !== 'dicom'));
-  window.protese3D?.restoreCaseState?.(currentCase.exo_arc_state?.editor);
+  showLoadingOverlay({
+    percent: progressTracker.setStage(95),
+    title: caseTitle,
+    step: 'Restaurando parafusos, mini pilares e medidas…',
+    meta: 'Aplicando planejamento salvo',
+  });
+  await window.protese3D?.restoreCaseState?.(currentCase.exo_arc_state?.editor);
   window.exoDicomPersistence?.restoreSpatialState?.(currentCase.exo_arc_state?.editor?.dicomSpatial);
   window.protese3D?.setPatientContext(patient, currentCase);
   const savedAt = currentCase.exo_arc_saved_at ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(currentCase.exo_arc_saved_at)) : '';
   setStatus(savedAt ? `Salvo em ${savedAt}` : 'Rascunho do paciente carregado', 'saved');
+  showLoadingOverlay({
+    percent: progressTracker.complete(),
+    title: caseTitle,
+    step: 'Projeto carregado com sucesso.',
+    meta: savedAt ? `Último salvamento: ${savedAt}` : 'Pronto para edição',
+  });
 }
 
 async function savePatientCase() {
@@ -215,21 +361,62 @@ saveButton.addEventListener('click', savePatientCase);
 async function initialize() {
   if (!patientId) return;
   saveButton.hidden = false;
-  saveButton.hidden = false;
+  progressTracker.reset();
+  showLoadingOverlay({
+    percent: progressTracker.setStage(5),
+    title: 'Carregando projeto do paciente',
+    step: 'Verificando acesso e buscando planejamento salvo…',
+    meta: 'Conectando à clínica',
+  });
   try {
     const session = await signedInContext();
+    const patientLabel = patient?.preferred_name || patient?.full_name || 'Paciente';
+    const caseTitle = currentCase?.title ? `${patientLabel} · ${currentCase.title}` : patientLabel;
+    showLoadingOverlay({
+      percent: progressTracker.setStage(12),
+      title: caseTitle,
+      step: currentCase?.exo_arc_saved_at || currentCase?.exo_arc_state?.assets?.length
+        ? 'Preparando download dos arquivos do projeto…'
+        : 'Preparando novo planejamento…',
+      meta: 'Acesso confirmado',
+    });
     restoring = true;
-    if (currentCase?.exo_arc_saved_at || currentCase?.exo_arc_state?.assets?.length) await loadSavedCase(session);
-    else setStatus('Planejamento vinculado ao paciente', 'saved');
+    if (currentCase?.exo_arc_saved_at || currentCase?.exo_arc_state?.assets?.length) {
+      await loadSavedCase(session);
+    } else {
+      setStatus('Planejamento vinculado ao paciente', 'saved');
+      showLoadingOverlay({
+        percent: progressTracker.complete(),
+        title: caseTitle,
+        step: 'Ambiente pronto para iniciar o planejamento.',
+        meta: 'Novo caso',
+      });
+    }
     restoring = false;
     unsavedChanges = false;
     dirtyEnabled = true;
+    hideLoadingOverlay();
   } catch (error) {
     restoring = false;
-    setStatus(error.message || 'Não foi possível abrir o contexto do paciente.', 'error');
+    const message = error.message || 'Não foi possível abrir o contexto do paciente.';
+    setStatus(message, 'error');
+    showLoadingError(message);
     saveButton.disabled = true;
     console.error('Falha ao carregar contexto ExoArc.', error);
   }
+}
+
+loadingRetry?.addEventListener('click', () => {
+  initialize();
+});
+
+if (patientId) {
+  showLoadingOverlay({
+    percent: progressTracker.setStage(4),
+    title: 'Carregando projeto do paciente',
+    step: 'Inicializando visualizador 3D…',
+    meta: 'Preparando ambiente',
+  });
 }
 
 window.addEventListener('protese3d-ready', initialize, { once: true });

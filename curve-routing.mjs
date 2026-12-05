@@ -1,4 +1,4 @@
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import * as THREE from './vendor/three/build/three.module.js';
 
 // One cubic per span. Shared knot tangents solve for matching curvature where
 // practical; short spans limit the tangent length and blend toward the local

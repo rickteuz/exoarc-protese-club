@@ -1,21 +1,27 @@
 import Module from './geometry-deps/node_modules/manifold-3d/manifold.js';
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import * as THREE from './vendor/three/build/three.module.js';
 import {auditMesh} from './mesh-audit.mjs?v=3';
 import {repairQuantizedDegenerateFaces} from './mesh-cleanup.mjs';
-import {createSurfaceProjector} from './surface-projector.mjs?v=3';
+import {createSurfaceProjector} from './surface-projector.mjs?v=4';
 import {validateMiniPillarSpec} from './mini-pillar.mjs';
 import {interleaveMiniPillars} from './mini-pillar-route.mjs?v=2';
 import {DEFAULT_BONE_SUPPORT, deriveBoneSupportDimensions, deriveBoneSupportHeight} from './bone-support.mjs';
+import {pointInExemptRegion} from './distance-map.mjs?v=9';
+// Patient-facing edges must have a generous, manufacturable radius.  This is
+// deliberately kept in the geometry generator (rather than only in the UI) so
+// every preview and exported candidate uses the same rounded-edge policy.
+export const PATIENT_EDGE_RADIUS_MM=.30;
 const routingRevision=new URL(import.meta.url).searchParams.get('rev')||'initial';
 const {createPinRoute}=await import(`./curve-routing.mjs?rev=${encodeURIComponent(routingRevision)}&v=2`);
 function shiftTriples(arr,delta){if(!arr?.length)return arr;const out=new Float32Array(arr.length);for(let i=0;i<arr.length;i+=3){out[i]=arr[i]+delta[0];out[i+1]=arr[i+1]+delta[1];out[i+2]=arr[i+2]+delta[2];}return out;}
 let engine;
-export async function generatePlate(input) {
-  const candidate=await buildPlate(input,[],{});
+export async function generatePlate(input,options={}) {
+  const candidate=await buildPlate(input,[],{},options);
   return candidate.result;
 }
 
-async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,supportHeight,washerOuter=null,washerHeight=0,boneSupport=null,surface=null,surfaceFit=null,tolerance=.02,localReliefMm=0,localReliefSpan=null,spanBendsMm=null,spanVerticalMm=null,spanCenters=null,spanRanges=null,debugGeometry=false,debugLegacyRoute=false,debugHandleRatio=.15},_fitCorrection,scan) {
+async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,supportHeight,washerOuter=null,washerHeight=0,boneSupport=null,surface=null,boneSurface=null,surfaceFit=null,tolerance=.02,localReliefMm=0,localReliefSpan=null,spanBendsMm=null,spanVerticalMm=null,spanCenters=null,spanRanges=null,debugGeometry=false,debugLegacyRoute=false,debugHandleRatio=.15},_fitCorrection,scan,{onProgress}={}) {
+  const reportProgress=(percent,stage)=>{if(typeof onProgress==='function')onProgress(percent,stage);};
   if(!Array.isArray(points)||points.length<2||points.length>24)throw Error('Escolha entre 2 e 24 pontos na mesma arcada.');
   const valid=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
   const validationWarnings=[];
@@ -51,6 +57,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
   engine??=Module().then(m=>{m.setup();return m;});
   const {Manifold,Mesh}=await engine, owned=[];
   const keep=o=>(owned.push(o),o);
+  reportProgress(8,'Preparando percurso e superfícies…');
   try{
     const origin=[0,1,2].map(k=>points.reduce((sum,p)=>sum+p.position[k],0)/points.length);
     const shift=Math.max(...origin.map(Math.abs))>10?origin:[0,0,0];
@@ -59,6 +66,12 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
     const normals=points.map(p=>new THREE.Vector3(...p.normal).normalize());
     const negShift=[-shift[0],-shift[1],-shift[2]];
     const surfacePositions=shifted?shiftTriples(surface?.positions,negShift):surface?.positions, surfaceNormals=surface?.normals, surfaceCount=Math.min(Math.floor((surfacePositions?.length||0)/3),Math.floor((surfaceNormals?.length||0)/3)),effectiveOffset=offset;
+    // The bar is fitted to the active planning surface (normally gingiva),
+    // while the optional screw support is fitted independently to the bone
+    // surface when one was imported. This keeps the sleeve anatomically
+    // honest without changing the existing bar route.
+    const boneTriangles=shifted?shiftTriples(boneSurface?.triangles,negShift):boneSurface?.triangles;
+    const boneProjectTriangle=boneTriangles?.length?createSurfaceProjector(boneTriangles):null;
     if(surfaceFit?.enabled&&!surfaceCount)throw Error('A superfície do STL não tem pontos válidos para apoiar a estrutura. Revise a malha selecionada.');
     if(!('project' in scan))scan.project=createSurfaceProjector(shifted?shiftTriples(surface?.triangles,negShift):surface?.triangles);
     const projectTriangle=scan.project;
@@ -99,7 +112,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       return nearest;
     });
     const anchorNormals=normals;
-    const surfaceSeatMarginMm=projectTriangle&&surfaceCount ? .005 : 0;
+    const surfaceSeatMarginMm=projectTriangle&&surfaceCount ? (effectiveOffset<.05 ? .045 : .005) : 0;
     const anchorOffsets=anchorSurface.map((anchor,i)=>{
       if(!projectTriangle||!surfaceCount)return effectiveOffset;
       const dot=Math.max(.75,Math.abs(anchor.normal.dot(anchorNormals[i])));
@@ -186,7 +199,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
     })():null;
     const circularSegments=Math.max(48,Math.ceil(Math.PI/Math.acos(1-tolerance/radiusMax)));
     const anchorRadius=surfaceCount?width/2+.15:width*.65;
-    function roundedProfile(radius,height,rim=Math.min(.24,height*.24,(radius-hole/2)*.48)) {
+    function roundedProfile(radius,height,rim=Math.min(PATIENT_EDGE_RADIUS_MM,height*.24,(radius-hole/2)*.48)) {
       const profile=[[0,-height/2]];
       for(const side of [-1,1]){
         for(let j=0;j<=6;j++){
@@ -209,7 +222,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       const height=thickness+support;
       if(!washerEnabled){
         if(!cupFootRadius||cupFootRadius<=baseRadius)return roundedProfile(baseRadius,height);
-        const rim=Math.min(.24,height*.24,(baseRadius-hole/2)*.48),topRim=Math.min(.24,height*.18,(cupFootRadius-hole/2)*.48);
+        const rim=Math.min(PATIENT_EDGE_RADIUS_MM,height*.24,(baseRadius-hole/2)*.48),topRim=Math.min(PATIENT_EDGE_RADIUS_MM,height*.18,(cupFootRadius-hole/2)*.48);
         const profile=[[0,-height/2],[baseRadius-rim,-height/2]];
         for(let j=0;j<=6;j++){const a=(-6+j)*Math.PI/12;profile.push([baseRadius-rim+rim*Math.cos(a),-(height/2-rim)+rim*Math.sin(a)]);}
         const start=-(height/2-rim),end=height/2-topRim;
@@ -218,7 +231,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
         profile.push([0,height/2]);return profile;
       }
       const radius=Math.max(washerOuter/2,cupFootRadius), rise=washerHeight-Math.min(.6,washerHeight*.75);
-      const rim=Math.min(.24,washerHeight*.24,(radius-hole/2)*.48);
+      const rim=Math.min(PATIENT_EDGE_RADIUS_MM,washerHeight*.24,(radius-hole/2)*.48);
       const base=roundedProfile(baseRadius,height).slice(0,8);
       if(surfaceCount&&support===0){
         const innerR=Math.min(baseRadius-rim,hole/2+.10);
@@ -275,34 +288,119 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       const matrix=new THREE.Matrix4().compose(pos,q,new THREE.Vector3(1,1,1));
       return keep(keep(Manifold.revolve([profile],circularSegments)).transform(matrix.elements));
     }
-    function boneSupportSleeve(anchor,normal,anchorOffset,dimensions,height,clearance,mergeMm) {
-      if(height<=.001||!projectTriangle)return null;
+    function boneSupportSleeve(axisOrigin,anchor,normal,topCenter,dimensions,clearance,projector) {
+      if(!projector)return null;
       const [u,v]=sectionAxes(normal),segments=Math.max(64,Math.min(128,circularSegments));
-      const topCenter=anchor.clone().addScaledVector(normal,anchorOffset+mergeMm);
-      const outerBottom=[],innerBottom=[];
       const reach=Math.max(8,width*2,dimensions.outerRadius*3);
+      const anchorAxial=anchor.clone().sub(axisOrigin).dot(normal);
+      const topAxial=topCenter.clone().sub(axisOrigin).dot(normal);
+      const probeBase=axisOrigin.clone().addScaledVector(normal,anchorAxial);
+      const rInner=dimensions.innerRadius,rOuter=dimensions.outerRadius,wall=rOuter-rInner;
+      if(wall<.12)return null;
+      const baseRefZ=anchorAxial+clearance;
+      // Prevent cliff-edge spikes when the screw sits near a thin cortical ridge.
+      const maxDropMm=Math.min(1.8,rOuter*.95);
+      const minAllowedZ=baseRefZ-maxDropMm;
+      const maxAllowedZ=topAxial-.15;
+      if(maxAllowedZ<=minAllowedZ-.05)return null;
+      const sampleAxial=(radius,radial)=>{
+        const probe=probeBase.clone().addScaledVector(radial,radius);
+        const hit=projector.alongNormal(probe,normal,reach)||projector(probe,normal);
+        if(!hit?.point)return null;
+        const localNormal=(hit.normal?.clone()||normal.clone()).normalize();
+        if(localNormal.dot(normal)<0)localNormal.negate();
+        const slopeBoost=clearance/Math.max(.45,localNormal.dot(normal));
+        const safeClearance=Math.min(clearance*2.2,slopeBoost);
+        return hit.point.clone().sub(axisOrigin).dot(normal)+safeClearance;
+      };
+      const rawZ=new Array(segments);
       for(let k=0;k<segments;k++){
         const theta=2*Math.PI*k/segments,radial=u.clone().multiplyScalar(Math.cos(theta)).addScaledVector(v,Math.sin(theta));
-        const probe=anchor.clone().addScaledVector(radial,dimensions.outerRadius);
-        const hit=projectTriangle.alongNormal(probe,normal,reach)||nearestSurface(probe,normal);
-        const surfacePoint=hit?.point||anchor;
-        outerBottom.push(surfacePoint.clone().addScaledVector(normal,clearance));
-        const innerProbe=anchor.clone().addScaledVector(radial,dimensions.innerRadius);
-        const innerHit=projectTriangle.alongNormal(innerProbe,normal,reach)||nearestSurface(innerProbe,normal);
-        innerBottom.push((innerHit?.point||surfacePoint).clone().addScaledVector(normal,clearance));
+        const zIn=sampleAxial(rInner,radial);
+        if(zIn===null)return null;
+        const zMid=sampleAxial((rInner+rOuter)/2,radial);
+        const zOut=sampleAxial(rOuter,radial);
+        // Take the conservative highest bone contact across the wall thickness
+        // so the sleeve never penetrates the bone, and clamp cliff drops.
+        const candidates=[zIn];
+        if(zMid!==null)candidates.push(zMid);
+        if(zOut!==null)candidates.push(zOut);
+        const clamped=Math.max(minAllowedZ,...candidates);
+        rawZ[k]=Math.min(maxAllowedZ,clamped);
       }
-      const verts=new Float32Array(segments*4*3),write=(index,point)=>{verts[index*3]=point.x;verts[index*3+1]=point.y;verts[index*3+2]=point.z;};
-      for(let k=0;k<segments;k++){write(k,outerBottom[k]);write(segments+k,innerBottom[k]);write(segments*2+k,topCenter.clone().addScaledVector(u,Math.cos(2*Math.PI*k/segments)*dimensions.outerRadius).addScaledVector(v,Math.sin(2*Math.PI*k/segments)*dimensions.outerRadius));write(segments*3+k,topCenter.clone().addScaledVector(u,Math.cos(2*Math.PI*k/segments)*dimensions.innerRadius).addScaledVector(v,Math.sin(2*Math.PI*k/segments)*dimensions.innerRadius));}
+      // Conservative circular smoothing: lifts narrow V-notches/spikes upward
+      // without ever pushing the sleeve downward into the bone.
+      let zProfile=[...rawZ];
+      for(let pass=0;pass<4;pass++){
+        const next=new Array(segments);
+        for(let k=0;k<segments;k++){
+          const prev=zProfile[(k-1+segments)%segments],curr=zProfile[k],after=zProfile[(k+1)%segments];
+          next[k]=Math.min(maxAllowedZ,Math.max(rawZ[k],prev*.25+curr*.5+after*.25));
+        }
+        zProfile=next;
+      }
+      // Enforce maximum circumferential slope (~38 deg) by raising the lower
+      // neighbor: mathematically prevents sharp spikes or thin teeth.
+      const arcStep=(2*Math.PI*rOuter)/segments,maxStepDz=arcStep*.78;
+      for(let pass=0;pass<segments;pass++){
+        let changed=false;
+        for(let k=0;k<segments;k++){
+          const nextIdx=(k+1)%segments;
+          if(zProfile[k]<zProfile[nextIdx]-maxStepDz){zProfile[k]=Math.min(maxAllowedZ,zProfile[nextIdx]-maxStepDz);changed=true;}
+          if(zProfile[nextIdx]<zProfile[k]-maxStepDz){zProfile[nextIdx]=Math.min(maxAllowedZ,zProfile[k]-maxStepDz);changed=true;}
+        }
+        if(!changed)break;
+      }
+      const minHeight=Math.min(...zProfile.map(z=>topAxial-z));
+      if(minHeight<.12)return null;
+      const fillet=Math.min(PATIENT_EDGE_RADIUS_MM,wall*.42,minHeight*.38);
+      // 8-ring closed loop per angle: rounded U-profile on the bottom rim
+      // (no 90 deg sharp edges) rising coaxially to the bar merge plane.
+      const ringSpecs=fillet>=.05?[
+        [rOuter,z=>z+fillet],
+        [rOuter-fillet*.29,z=>z+fillet*.29],
+        [rOuter-fillet,z=>z],
+        [rInner+fillet,z=>z],
+        [rInner+fillet*.29,z=>z+fillet*.29],
+        [rInner,z=>z+fillet],
+        [rInner,()=>topAxial],
+        [rOuter,()=>topAxial]
+      ]:[
+        [rOuter,z=>z],
+        [rInner,z=>z],
+        [rInner,()=>topAxial],
+        [rOuter,()=>topAxial]
+      ];
+      const rings=ringSpecs.length;
+      const verts=new Float32Array(segments*rings*3);
+      let minAxial=Infinity;
+      for(let k=0;k<segments;k++){
+        const theta=2*Math.PI*k/segments,cos=Math.cos(theta),sin=Math.sin(theta),zBase=zProfile[k];
+        if(zBase<minAxial)minAxial=zBase;
+        for(let r=0;r<rings;r++){
+          const [rad,zFn]=ringSpecs[r],z=zFn(zBase);
+          const idx=(r*segments+k)*3;
+          verts[idx]=axisOrigin.x+u.x*(cos*rad)+v.x*(sin*rad)+normal.x*z;
+          verts[idx+1]=axisOrigin.y+u.y*(cos*rad)+v.y*(sin*rad)+normal.y*z;
+          verts[idx+2]=axisOrigin.z+u.z*(cos*rad)+v.z*(sin*rad)+normal.z*z;
+        }
+      }
       const tris=[];
       for(let k=0;k<segments;k++){
-        const n=(k+1)%segments,ob=k,obn=n,ib=segments+k,ibn=segments+n,ot=segments*2+k,otn=segments*2+n,it=segments*3+k,itn=segments*3+n;
-        tris.push(ob,obn,otn,ob,otn,ot); // exterior
-        tris.push(ib,itn,ibn,ib,it,itn); // bore wall
-        tris.push(ob,ibn,obn,ob,ib,ibn); // underside annulus
-        tris.push(ot,otn,itn,ot,itn,it); // top annulus
+        const kn=(k+1)%segments;
+        for(let r=0;r<rings;r++){
+          const rn=(r+1)%rings;
+          const a=r*segments+k,b=r*segments+kn,c=rn*segments+kn,d=rn*segments+k;
+          tris.push(a,c,b,a,d,c);
+        }
       }
-      const solid=keep(new Manifold(new Mesh({numProp:3,vertProperties:verts,triVerts:new Uint32Array(tris)})));
-      return solid.status()==='NoError'&&!solid.isEmpty()?solid:null;
+      let solid=keep(new Manifold(new Mesh({numProp:3,vertProperties:verts,triVerts:new Uint32Array(tris)})));
+      if(solid.status()==='NoError'&&!solid.isEmpty()&&solid.volume()<0){
+        const flipped=new Uint32Array(tris.length);
+        for(let i=0;i<tris.length;i+=3){flipped[i]=tris[i];flipped[i+1]=tris[i+2];flipped[i+2]=tris[i+1];}
+        solid=keep(new Manifold(new Mesh({numProp:3,vertProperties:verts,triVerts:flipped})));
+      }
+      return solid.status()==='NoError'&&!solid.isEmpty()&&solid.volume()>0?{solid,minAxial,maxRadius:rOuter}:null;
     }
     function roundedCupProfile(baseDiameter,topDiameter,height) {
       const rb=baseDiameter/2,rt=topDiameter/2,wall=Math.min(.8,rt*.32,rb*.32),floor=Math.min(.8,height*.28);
@@ -525,18 +623,33 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       const minLocalRoof=Math.max(.26,thickness*.18);
       const rawNeeds=ringSpecs.map(spec=>{
         const L=frameSideAxis(spec.frame);
-        const fOff=spec.frame.offset??effectiveOffset;
+        const fOff=Math.max(spec.frame.offset??effectiveOffset,surfaceSeatMarginMm);
         const baseElev=spec.frame.smoothElev+fOff;
         const maxBottom=baseElev+(thickness+(spec.topRaise||0))*spec.scaleT-minLocalRoof*spec.scaleT;
         return latFracs.map(f=>{
           const probe=spec.rawPoint.clone().addScaledVector(L,f*halfW*spec.scaleW);
           const query=probe.clone().addScaledVector(spec.frame.normal,baseElev);
-          const hit=projectTriangle?projectTriangle.alongNormal(query,spec.frame.normal,reach):nearestSurface(query,spec.frame.normal);
+          const hit=projectTriangle?(projectTriangle.alongNormal(query,spec.frame.normal,reach)??projectTriangle(query,spec.frame.normal)):nearestSurface(query,spec.frame.normal);
           if(!hit)return null;
           const hitElev=hit.point.clone().sub(spec.rawPoint).dot(spec.frame.normal);
           const seatZone=nearWasher(probe)||nearBore(probe);
           const relief=!seatZone&&hitElev>=spec.frame.smoothElev-.05?localReliefAt(spec.frame.t):0;
-          const needed=hitElev+fOff+relief;
+          let needed=hitElev+fOff+relief;
+          if(projectTriangle&&!seatZone){
+            const candidatePt=probe.clone().addScaledVector(spec.frame.normal,needed);
+            const nearHit=projectTriangle(candidatePt,spec.frame.normal);
+            if(nearHit&&nearHit.distance<.45){
+              const cosA=nearHit.normal.dot(spec.frame.normal);
+              if(cosA>=.45){
+                const signed=candidatePt.clone().sub(nearHit.point).dot(nearHit.normal);
+                const minGuard=Math.min(fOff,.03);
+                if(signed<minGuard){
+                  const extraLift=Math.min(1.5,(minGuard-signed)/cosA);
+                  needed+=extraLift;
+                }
+              }
+            }
+          }
           // Keep the connection to fixed screw seats; elsewhere let the
           // section rise over tall anatomy rather than cutting into it.
           return seatZone?Math.min(needed,maxBottom):needed;
@@ -613,13 +726,46 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
         }
         return row[0];
       };
+      const enforceSurfaceClearance=(vertex,N,required)=>{
+        if(!projectTriangle||nearWasher(vertex))return 0;
+        let lifted=0;
+        const hit=projectTriangle.alongNormal(vertex,N,reach);
+        if(hit){
+          const clearance=vertex.clone().sub(hit.point).dot(N);
+          if(clearance<required){
+            const delta=required-clearance;
+            vertex.addScaledVector(N,delta);
+            lifted+=delta;
+          }
+        }
+        const near=projectTriangle(vertex,N);
+        const minGuard=Math.min(required,.03);
+        if(near&&near.distance<.45){
+          const signed=vertex.clone().sub(near.point).dot(near.normal);
+          if(signed<minGuard){
+            const push=minGuard-signed;
+            const cosA=near.normal.dot(N);
+            if(cosA>=.45){
+              const delta=Math.min(1.5,push/cosA);
+              vertex.addScaledVector(N,delta);
+              lifted+=delta;
+            }else if(cosA>-.2){
+              vertex.addScaledVector(near.normal,Math.min(1.2,push));
+              lifted+=Math.max(0,push*cosA);
+            }
+          }
+        }
+        return lifted;
+      };
       // Keep the oval section dense enough that its triangulation cannot show
       // visible corners on the patient-facing surface.
       const ringSegs=96;
       const rings=ringSpecs.map((spec,r)=>{
         const L=frameSideAxis(spec.frame), N=spec.frame.normal;
         const w=halfW*spec.scaleW;
+        const required=Math.max(spec.frame.offset??effectiveOffset,surfaceSeatMarginMm);
         const pts=[];
+        const bottomLifts=new Float32Array(ringSegs);
         for(let k=0;k<ringSegs;k++){
           const theta=2*Math.PI*k/ringSegs;
           const u=Math.cos(theta), s=Math.sin(theta);
@@ -637,21 +783,26 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
           // The lateral axis can shift a vertex over a different scan triangle
           // from the one sampled at the ring centre. Reproject the actual
           // vertex so a steep change of slope cannot pierce the anatomy.
-          if(projectTriangle&&!nearWasher(vertex)){
-            const hit=projectTriangle.alongNormal(vertex,N,reach);
-            if(hit){
-              const clearance=vertex.clone().sub(hit.point).dot(N);
-              const required=spec.frame.offset??effectiveOffset;
-              if(clearance<required)vertex.addScaledVector(N,required-clearance);
-            }
-          }
+          bottomLifts[k]=enforceSurfaceClearance(vertex,N,required);
           pts.push(vertex);
+        }
+        // Preserve minimum local roof thickness when a bottom vertex was lifted.
+        for(let k=1;k<ringSegs/2;k++){
+          const mirrorK=ringSegs-k;
+          const lift=bottomLifts[mirrorK];
+          if(lift>1e-4){
+            const curThickness=pts[k].clone().sub(pts[mirrorK]).dot(N);
+            const minSpan=minLocalRoof*spec.scaleT;
+            if(curThickness<minSpan)pts[k].addScaledVector(N,minSpan-curThickness);
+          }
         }
         return pts;
       });
       // Prevent self-intersection on extreme tight inner turns by clamping forward step.
       for(let r=1;r<R;r++){
         const tang=ringSpecs[r].frame.tangent;
+        const N=ringSpecs[r].frame.normal;
+        const required=Math.max(ringSpecs[r].frame.offset??effectiveOffset,surfaceSeatMarginMm);
         for(let k=0;k<ringSegs;k++){
           const delta=rings[r][k].clone().sub(rings[r-1][k]);
           const forward=delta.dot(tang);
@@ -659,6 +810,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
             const correction=0.005-forward;
             maxForwardCorrectionMm=Math.max(maxForwardCorrectionMm,correction);
             rings[r][k].addScaledVector(tang,correction);
+            enforceSurfaceClearance(rings[r][k],N,required);
           }
         }
       }
@@ -714,6 +866,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       if(solid.status()!=='NoError'||solid.isEmpty())return null;
       return solid;
     };
+    reportProgress(28,'Construindo barra contínua…');
     let ribbonBuilt=false, ribbonFailure=null;
     if(surfaceCount){
       try{
@@ -808,7 +961,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
           if(clamped>maxNeed)maxNeed=clamped;
           return clamped;
         }));
-        if(maxNeed>pinOff+.015){
+        if(maxNeed>pinOff-.03){
           const ballR=.38;
           const envGrid=Array.from({length:gridN},(_,iy)=>Array.from({length:gridN},(_,ix)=>{
             let best=pinOff-1;
@@ -880,13 +1033,36 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
         if(boneSupportInput.enabled&&surfaceCount&&points[i].role==='fixation'){
           const screwDiameter=Number.isFinite(Number(points[i].diameter))?Number(points[i].diameter):hole;
           const dimensions=deriveBoneSupportDimensions({screwDiameter,hole,clearanceMm:boneSupportInput.clearanceMm,innerClearanceMm:boneSupportInput.innerClearanceMm,outerMarginMm:boneSupportInput.outerMarginMm});
-          const sleeveHeight=deriveBoneSupportHeight({offsetMm:anchorOffsets[i],clearanceMm:boneSupportInput.clearanceMm,mergeMm:boneSupportInput.mergeMm});
-          const sleeve=boneSupportSleeve(anchorSurface[i].point,normal,anchorOffsets[i],dimensions,sleeveHeight,boneSupportInput.clearanceMm,boneSupportInput.mergeMm);
-          if(sleeve){
-            bodies.push(sleeve);
-            const basePoint=anchorSurface[i].point.clone().addScaledVector(normal,boneSupportInput.clearanceMm);
-            const boreBottom=basePoint.clone().sub(pos).dot(normal)-.01;
-            supportMeta={enabled:true,heightMm:sleeveHeight,clearanceMm:boneSupportInput.clearanceMm,innerDiameterMm:dimensions.innerDiameter,outerDiameterMm:dimensions.outerDiameter,basePosition:basePoint.toArray().map((value,j)=>value+shift[j]),method:'projeção normal em superfície de referência'};
+          const boneHit=boneProjectTriangle?.alongNormal(anchorSurface[i].point,normal,Math.max(12,anchorOffsets[i]+thickness+8))||boneProjectTriangle?.(anchorSurface[i].point,normal);
+          const supportProjector=boneHit?boneProjectTriangle:projectTriangle;
+          const supportHit=boneHit||supportProjector?.alongNormal(anchorSurface[i].point,normal,Math.max(12,anchorOffsets[i]+thickness+8))||supportProjector?.(anchorSurface[i].point,normal);
+          const supportAnchor=supportHit?.point||anchorSurface[i].point;
+          const barBottom=pos.clone().addScaledVector(normal,-thickness/2);
+          const supportNormal=(supportHit?.normal?.clone()||normal.clone()).normalize();
+          if(supportNormal.dot(normal)<0)supportNormal.negate();
+          const basePoint=supportAnchor.clone().addScaledVector(supportNormal,boneSupportInput.clearanceMm);
+          const sleeveHeight=Math.max(0,barBottom.clone().sub(basePoint).dot(normal)+boneSupportInput.mergeMm);
+          const topCenter=barBottom.clone().addScaledVector(normal,boneSupportInput.mergeMm);
+          const sleeveResult=boneSupportSleeve(pos,supportAnchor,normal,topCenter,dimensions,boneSupportInput.clearanceMm,supportProjector);
+          if(sleeveResult){
+            bodies.push(sleeveResult.solid);
+            const centerBaseAxial=basePoint.clone().sub(pos).dot(normal);
+            const lowestSleeveAxial=Math.min(centerBaseAxial,sleeveResult.minAxial);
+            const boreBottom=lowestSleeveAxial-.01;
+            // The gingiva exemption must remain strictly coaxial with the screw
+            // axis and enclose the full sloped bone-fitted skirt down to its
+            // lowest radial vertex, plus the local washer/seat shoulder.
+            // Bone collision checks are never exempted.
+            const connectorRadius=connector?Math.max(0,Number(connector.baseDiameter)/2):0;
+            const supportRadiusMm=Math.max(sleeveResult.maxRadius+.15,dimensions.outerRadius+.15,anchorRadius+.12,washerEnabled?washerOuter/2+.12:0,connectorRadius+.35);
+            const exemptBase=pos.clone().addScaledVector(normal,lowestSleeveAxial-.18);
+            const supportTop=pos.clone().addScaledVector(normal,Math.max(-thickness/2+boneSupportInput.mergeMm,thickness/2+washerHeight+.35,top+.35));
+            supportMeta={enabled:true,heightMm:sleeveHeight,clearanceMm:boneSupportInput.clearanceMm,innerDiameterMm:dimensions.innerDiameter,outerDiameterMm:dimensions.outerDiameter,outerRadiusMm:supportRadiusMm,basePosition:exemptBase.toArray().map((value,j)=>value+shift[j]),topPosition:supportTop.toArray().map((value,j)=>value+shift[j]),axis:normal.toArray(),surfaceSource:boneProjectTriangle?'bone STL':'active reference surface',baseFit:boneProjectTriangle?'radial local sampling of the bone topography':'radial local sampling of the active surface',sampleCount:Math.max(64,Math.min(128,circularSegments)),method:'projeção normal com base adaptada à topografia local'};
+            // An imported bone mesh only grants the gingiva-contact exception
+            // when the sleeve actually found a corresponding bone hit. If the
+            // local bone surface has no coverage, keep the conservative active
+            // surface classification and do not exempt that sleeve.
+            if(!boneHit){supportMeta.surfaceSource='active reference surface';supportMeta.baseFit='radial local sampling of the active surface';}
             boneSupportSeats.push({pinIndex:i+1,...supportMeta});
             // Extend the same concentric bore through the sleeve. The lower
             // end is kept above the sampled surface by the explicit clearance.
@@ -910,32 +1086,88 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       const raise=THREE.MathUtils.lerp(smoothTopRaise[index],smoothTopRaise[index+1],fraction);
       const elevation=THREE.MathUtils.lerp(before.smoothElev,after.smoothElev,fraction);
       const top=rawPoint.addScaledVector(normal,surfaceCount?elevation+effectiveOffset+thickness+raise:(thickness+raise)/2);
-      const embed=Math.min(.65,thickness*.4),height=pillar.height+embed;
+      // Legacy route entries use the same exposed-head convention as newly
+      // placed pillars: only a short receiving cup is generated, never the
+      // long implant/body below the gingiva.
+      const cupHeight=Math.min(1.1,Math.max(.65,pillar.height*.28)),embed=Math.min(.45,thickness*.3),height=cupHeight+embed;
       const profile=roundedCupProfile(pillar.baseDiameter,pillar.topDiameter,height).map(([r,z])=>[r,z-height/2]);
       const bottom=top.clone().addScaledVector(normal,-embed);
       bodies.push(revolvedProfile(bottom.clone().addScaledVector(normal,height/2),normal,profile));
       miniPillarSeats.push({id:pillar.id,t:pillar.t,position:top.toArray().map((value,j)=>value+shift[j]),normal:normal.toArray()});
     }
+    reportProgress(66,'Unindo sólidos e recortando furos…');
     const combined=keep(Manifold.union(bodies));
     recordStage('união antes dos furos',combined);
     const result=keep(combined.subtract(keep(Manifold.union(cutters))));
     if(result.status()!=='NoError'||result.isEmpty())throw Error('Não foi possível construir uma malha válida.');
     const components=result.decompose();components.forEach(keep);
     const solidComponents=components.filter(c=>c.volume()>=1e-3);
-    if(solidComponents.length!==1)throw Error('A estrutura ficou desconectada. Aproxime os pontos ou aumente a largura. Volumes: '+components.map(c=>c.volume()).join(', '));
+    if(solidComponents.length!==1){
+      const preBore=combined.decompose();preBore.forEach(keep);
+      const preBoreSolids=preBore.filter(c=>c.volume()>=1e-3);
+      const splitByBores=preBoreSolids.length===1&&solidComponents.length>1;
+      const ranked=solidComponents.map(c=>({solid:c,volume:c.volume(),box:c.boundingBox()})).sort((a,b)=>b.volume-a.volume);
+      const detached=ranked[1]||ranked[0];
+      const localCenter=[0,1,2].map(k=>(detached.box.min[k]+detached.box.max[k])/2);
+      const focusPoint=localCenter.map((v,k)=>v+shift[k]);
+      const pointLabel=(p,idx)=>p.role==='miniPillar'?`Mini pilar ${p.id??idx+1}`:(p.label||(p.number!==undefined?`Parafuso ${p.number}`:`Pino ${idx+1}`));
+      let nearestLabel=null,nearestDistanceMm=Infinity,nearestRole=null;
+      points.forEach((p,idx)=>{
+        const d=Math.hypot(p.position[0]-localCenter[0],p.position[1]-localCenter[1],p.position[2]-localCenter[2]);
+        if(d<nearestDistanceMm){nearestDistanceMm=d;nearestLabel=pointLabel(p,idx);nearestRole=p.role;}
+      });
+      const cause=splitByBores
+        ?'a subtração dos furos partiu a barra'
+        :'um componente ou trecho ficou solto antes dos furos';
+      const where=nearestLabel?` próximo a ${nearestLabel} (${nearestDistanceMm.toFixed(1)} mm)`:'';
+      const err=Error(`A estrutura ficou desconectada em ${solidComponents.length} partes (${cause}${where}). Volumes: ${ranked.map(r=>r.volume.toFixed(2)).join(', ')} mm³.`);
+      err.diagnostics={
+        kind:'disconnected',
+        partCount:solidComponents.length,
+        splitByBores,
+        focusPoint,
+        nearestLabel,
+        nearestRole,
+        nearestDistanceMm:Number(nearestDistanceMm.toFixed(2)),
+        volumesMm3:ranked.map(r=>Number(r.volume.toFixed(2)))
+      };
+      throw err;
+    }
     const mainSolid=shifted?keep(solidComponents[0].translate(shift)):solidComponents[0];
     const mesh=mainSolid.getMesh(), vertices=new Float32Array(mesh.numVert*3);
     for(let i=0;i<mesh.numVert;i++)vertices.set(mesh.vertProperties.slice(i*mesh.numProp,i*mesh.numProp+3),i*3);
     const indices=repairQuantizedDegenerateFaces(vertices,new Uint32Array(mesh.triVerts));
+    reportProgress(78,'Auditando integridade da malha…');
     const audit=auditMesh(vertices,indices);
-    const crossings=projectTriangle?.crossingPoints(shifted?shiftTriples(vertices,negShift):vertices,indices)??[];
-    const crossingPoint=crossings[0];
-    const surfaceCrossingPoint=crossingPoint?.map((v,i)=>v+shift[i])??null;
+    // A sharp-edge result is never silently accepted.  Short triangulation
+    // facets are retained as mesh diagnostics, but only true long corner
+    // discontinuities block the patient-facing preview/export path.
+    audit.edgeSafety={
+      requiredRadiusMm:PATIENT_EDGE_RADIUS_MM,
+      status:audit.sharpEdges.count?'blocked':'pass',
+      sharpEdgesDetected:audit.sharpEdges.count,
+      shortFacetDiagnostics:audit.sharpEdges.shortCount,
+      policy:'arestas externas arredondadas; a base óssea mantém a topografia amostrada'
+    };
+    // A bone-fitted sleeve is allowed to pass through the external gingiva;
+    // its own base is constrained to the bone STL with the declared clearance.
+    // Keep this exemption local to each sleeve so the rest of the bar remains
+    // subject to the gingiva contact check.
+    const gingivaContactExemptions=boneSupportSeats.filter(seat=>seat.surfaceSource==='bone STL'&&Array.isArray(seat.basePosition)&&Array.isArray(seat.topPosition)&&Number.isFinite(seat.outerRadiusMm)).map(seat=>({basePosition:seat.basePosition,topPosition:seat.topPosition,outerRadiusMm:seat.outerRadiusMm,endToleranceMm:.12,pinIndex:seat.pinIndex}));
+    const rawCrossings=projectTriangle?.crossingPoints(shifted?shiftTriples(vertices,negShift):vertices,indices)??[];
+    const crossings=rawCrossings.map(point=>point.map((value,i)=>value+shift[i]))
+      .filter(point=>!pointInExemptRegion(point,gingivaContactExemptions));
+    const surfaceCrossingPoints=[];
+    for(const pt of crossings){
+      if(surfaceCrossingPoints.length>=80)break;
+      if(surfaceCrossingPoints.every(existing=>Math.hypot(pt[0]-existing[0],pt[1]-existing[1],pt[2]-existing[2])>=.45))surfaceCrossingPoints.push(pt);
+    }
+    const surfaceCrossingPoint=surfaceCrossingPoints[0]??null;
     const curveSamples=samples.map(t=>({t,point:routePoint(t).toArray().map((value,i)=>value+shift[i])}));
     return {crossingCount:crossings.length,
-      result:{vertices,indices,volume:mainSolid.volume(),triangles:indices.length/3,components:solidComponents.length,audit,surfaceCrossingPoint,screwSeats,miniPillarSeats,boneSupportSeats,curveSamples,validationWarnings,
+      result:{vertices,indices,volume:mainSolid.volume(),triangles:indices.length/3,components:solidComponents.length,audit,surfaceCrossingPoint,surfaceCrossingPoints,screwSeats,miniPillarSeats,boneSupportSeats,gingivaContactExemptions,curveSamples,validationWarnings,
       surfaceFit:{enabled:Boolean(surfaceCount),source:surfaceFit?.source||'STL reference surface',method:surfaceCount?'nearest-triangle projection with local normal alignment':'not-available',anchors:surfaceFitAnchors,clinicallyValidated:false},
       construction:{method:ribbonBuilt?'contoured-ribbon':'section-hulls',fallback:Boolean(surfaceCount&&!ribbonBuilt),reason:ribbonFailure,maxForwardCorrectionMm:ribbonBuilt?maxForwardCorrectionMm:null,...(stageAudits?{stageAudits}:{})},
-      approximation:{targetMm:tolerance,circularSegments,curveSmoothing:{maxSegmentLengthMm:projectTriangle?.5:2,maxNormalStepDeg:4},anchorRadiusMm:anchorRadius,circleSagittaMaxMm:radiusMax*(1-Math.cos(Math.PI/circularSegments)),sampledCurveDeviationMm:sampledDeviation,curveSegments:samples.length-1,surfaceFit:Boolean(surfaceCount),surfaceSamples:surfaceCount,surfaceTriangles:(surface?.triangles?.length||0)/9,numericalRepair:{maxCollapseEdgeMm:.01,removedTriangles:(mesh.triVerts.length-indices.length)/3,discardedComponents:components.length-solidComponents.length,discardedVolumeMm3:components.filter(c=>c.volume()<1e-3).reduce((sum,c)=>sum+c.volume(),0)},clearanceMm:effectiveOffset,surfaceSeatMarginMm,washerOuterMm:washerEnabled?washerOuter:null,washerHeightMm:washerEnabled?washerHeight:null,boneSupport:{enabled:Boolean(boneSupportInput.enabled&&surfaceCount),clearanceMm:boneSupportInput.clearanceMm,innerClearanceMm:boneSupportInput.innerClearanceMm,outerMarginMm:boneSupportInput.outerMarginMm,mergeMm:boneSupportInput.mergeMm,count:boneSupportSeats.length,scope:'apoio nominal à superfície de referência; não confirma osso, tolerância de fabricação ou segurança clínica'},washerStandard:washerEnabled?{concentric:true,connectorRadiusMm:seatBaseRadius,transition:'oval-continuous',boreAxis:'pin-normal',countersink:washerChamfer?{radialMm:washerChamfer.radial,depthMm:washerChamfer.depth,profile:'conical screw-head seat'}:null}:null,scope:'Aproximação da curva amostrada, da superfície de referência e dos círculos; não representa tolerância da peça impressa, espessura mínima global ou encaixe clínico.'}}};
+approximation:{targetMm:tolerance,circularSegments,curveSmoothing:{maxSegmentLengthMm:projectTriangle?.5:2,maxNormalStepDeg:4},anchorRadiusMm:anchorRadius,circleSagittaMaxMm:radiusMax*(1-Math.cos(Math.PI/circularSegments)),sampledCurveDeviationMm:sampledDeviation,curveSegments:samples.length-1,surfaceFit:Boolean(surfaceCount),surfaceSamples:surfaceCount,surfaceTriangles:(surface?.triangles?.length||0)/9,numericalRepair:{maxCollapseEdgeMm:.01,removedTriangles:(mesh.triVerts.length-indices.length)/3,discardedComponents:components.length-solidComponents.length,discardedVolumeMm3:components.filter(c=>c.volume()<1e-3).reduce((sum,c)=>sum+c.volume(),0)},clearanceMm:effectiveOffset,surfaceSeatMarginMm,washerOuterMm:washerEnabled?washerOuter:null,washerHeightMm:washerEnabled?washerHeight:null,boneSupport:{enabled:Boolean(boneSupportInput.enabled&&surfaceCount),clearanceMm:boneSupportInput.clearanceMm,innerClearanceMm:boneSupportInput.innerClearanceMm,outerMarginMm:boneSupportInput.outerMarginMm,mergeMm:boneSupportInput.mergeMm,count:boneSupportSeats.length,surfaceSource:boneProjectTriangle?'bone STL':'active reference surface',baseFit:boneProjectTriangle?'radial local sampling of bone topography':'radial local sampling of active surface',scope:'apoio nominal à superfície de referência; não confirma osso, tolerância de fabricação ou segurança clínica'},washerStandard:washerEnabled?{concentric:true,connectorRadiusMm:seatBaseRadius,transition:'oval-continuous',boreAxis:'pin-normal',countersink:washerChamfer?{radialMm:washerChamfer.radial,depthMm:washerChamfer.depth,profile:'conical screw-head seat'}:null}:null,scope:'Aproximação da curva amostrada, da superfície de referência e dos círculos; não representa tolerância da peça impressa, espessura mínima global ou encaixe clínico.'}}};
   }finally{for(const obj of owned.reverse())obj.delete();}
 }

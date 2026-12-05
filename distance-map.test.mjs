@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeVertexDistanceMap } from './distance-map.mjs';
+import { computeVertexDistanceMap, pointInExemptRegion } from './distance-map.mjs';
+
+test('limits gingiva-contact exemption to the local bone-fitted sleeve', () => {
+  const region = { basePosition: [0, 0, 0], topPosition: [0, 2, 0], outerRadiusMm: 1 };
+  assert.equal(pointInExemptRegion([.9, 1, 0], [region]), true);
+  assert.equal(pointInExemptRegion([1.2, 1, 0], [region]), false);
+  assert.equal(pointInExemptRegion([.9, 2.3, 0], [region]), false);
+});
+
+test('keeps the sleeve exemption aligned after the structure is moved', () => {
+  const region = {basePosition:[0,-2,0],topPosition:[0,0,0],outerRadiusMm:1};
+  const surface = {positions:new Float32Array([30,0,0,33,0,0]),normals:new Float32Array([0,1,0,0,1,0]),count:2};
+  const vertices = new Float32Array([0,-.5,0,3,-.5,0]);
+  const result = computeVertexDistanceMap(vertices,surface,[30,0,0],null,null,[region]);
+  assert.deepEqual([...result.contactMask],[0,1]);
+  assert.equal(result.worstPoint[0],33);
+});
 
 test('marks non-penetrating gaps as safe and flags penetration beyond 0.05 mm', () => {
   const surface = {

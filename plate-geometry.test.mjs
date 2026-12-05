@@ -7,6 +7,8 @@ import {generatePlate} from './plate-geometry.mjs';
 const input={points:[-15,0,15].map(x=>({position:[x,0,0],normal:[0,1,0],role:'fixation'})),width:5,thickness:2,hole:3,offset:1,supportHeight:4};
 test('Closed plate, through-holes, nominal thickness and binary STL round-trip',async()=>{
  const r=await generatePlate(input);assert.equal(r.components,1);assert(r.volume>0);assert(r.vertices.every(Number.isFinite));
+ assert.equal(r.audit.edgeSafety.status,'pass');
+ assert.equal(r.audit.edgeSafety.requiredRadiusMm,.30);
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(r.vertices,3));geometry.setIndex(new THREE.BufferAttribute(r.indices,1));geometry.computeBoundingBox();assert(Math.abs(geometry.boundingBox.min.y-1)<1e-5);assert(Math.abs(geometry.boundingBox.max.y-3)<1e-5);
  // Every undirected edge is used exactly twice.
  const edges=new Map();for(let i=0;i<r.indices.length;i+=3)for(let j=0;j<3;j++){const a=r.indices[i+j],b=r.indices[i+(j+1)%3],key=[Math.min(a,b),Math.max(a,b)].join(':');edges.set(key,(edges.get(key)||0)+1);}assert([...edges.values()].every(n=>n===2));

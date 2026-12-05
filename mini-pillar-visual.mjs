@@ -20,5 +20,5 @@ export function miniPillarVisualProfiles({height=3,baseDiameter=4.8,topDiameter=
     [bodyR,h*.19],[bodyR*.9,h*.28],
     [tipR+.14,h*.88],[tipR,h*.96],[tipR,h],[0,h]
   ];
-  return {body,crown,overallLengthMm:below+h,collarDiameterMm:collarR*2,bodyDiameterMm:bodyR*2,tipDiameterMm:tipR*2};
+  return {body,crown,head:crown,headOnly:true,overallLengthMm:below+h,collarDiameterMm:collarR*2,bodyDiameterMm:bodyR*2,tipDiameterMm:tipR*2};
 }

@@ -21,7 +21,8 @@ export function buildSurgicalProtocolHtml({
   parameters = {},
   pins = [],
   clearance = null,
-  exportInfo = null
+  exportInfo = null,
+  planningReview = []
 }) {
   const jawLabel = jaw === 'upper' ? 'Arcada Superior' : 'Arcada Inferior';
   const safeCase = escapeHtml(caseName || 'Caso sem nome');
@@ -48,6 +49,13 @@ export function buildSurgicalProtocolHtml({
   const exportBlock = exportInfo
     ? `<p><strong>Arquivo STL:</strong> ${escapeHtml(exportInfo.file)}<br><strong>SHA-256:</strong> <code>${escapeHtml(exportInfo.sha256)}</code></p>`
     : '<p>STL ainda não exportado nesta sessão.</p>';
+
+  const reviewRows = planningReview.map((item, index) => `<tr>
+    <td>${index + 1}</td><td>${escapeHtml(item.label || `${item.kind === 'miniPillar' ? 'Mini pilar' : 'Parafuso'} ${item.number ?? ''}`)}</td>
+    <td>${formatMm(item.gingivaThicknessMm, 2)}</td><td>${formatMm(item.distanceToBoneMm, 2)}</td>
+    <td>${Number.isFinite(Number(item.angleDeg)) ? `${Number(item.angleDeg).toFixed(1).replace('.', ',')}°` : '—'}</td>
+    <td>${formatMm(item.estimatedDepthMm, 2)}</td><td>${escapeHtml(item.status === 'measured' ? 'Medido' : item.status === 'review' ? 'Conferir' : 'Sem medição')}</td>
+  </tr>`).join('');
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -93,6 +101,12 @@ export function buildSurgicalProtocolHtml({
       <tr><th>Ordem</th><th>Identificação</th><th>Medida do Parafuso</th><th>Deslocamento Eixo</th><th>Função</th></tr>
     </thead>
     <tbody>${pinRows || '<tr><td colspan="5">Nenhum parafuso posicionado.</td></tr>'}</tbody>
+  </table>
+
+  <h2>Revisão local dos pontos</h2>
+  <table>
+    <thead><tr><th>Ordem</th><th>Ponto</th><th>Gengiva</th><th>Ponto → osso</th><th>Ângulo</th><th>Profundidade nominal</th><th>Status</th></tr></thead>
+    <tbody>${reviewRows || '<tr><td colspan="7">Nenhuma medição local disponível.</td></tr>'}</tbody>
   </table>
 
   <div class="card" style="margin-bottom: 20px;">

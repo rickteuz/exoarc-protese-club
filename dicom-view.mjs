@@ -1,3 +1,4 @@
+import {makeSegmentFrame,renderFrame as renderGingivaReviewFrame} from './dicom-reslice.mjs';
 import {sampleDicom} from './dicom-volume.mjs';
 import {createVolumeLayer} from './dicom-render.mjs?v=6';
 import {applyLayerOpacity,acquisitionSummary} from './dicom-display-model.mjs';
@@ -5,7 +6,7 @@ import {calculatePairErrors,fitRigidRegistration} from './surface-registration.m
 import {matchPatientAssets} from './dicom-patient-match.mjs';
 import {voxelToDicomLayerPosition,dicomLayerPositionToVoxel} from './dicom-layer-coordinate.mjs';
 import * as THREE from 'three';
-import {createDicomWorkbench} from './dicom-workbench.mjs?v=2';
+import {createDicomWorkbench} from './dicom-workbench.mjs?v=3';
 import {findDicomSurface,setObjectWorldMatrix,rigidMatrix,relativePoses,relativePosesMatch,spatialRecordMatches} from './dicom-registration.mjs';
 import {voxelSampleMesh,transformPoint} from './dicom-auto-registration.mjs';
 import {physicalPointsToLayerPoints,markingSegments} from './dicom-markings.mjs';
@@ -46,6 +47,8 @@ const dicomVisibleToggle=document.querySelector('#dicomVisibleToggle');
 const dicomOpacityRange=document.querySelector('#dicomOpacityRange');
 const dicomFooterToggle=document.querySelector('#dicomFooterToggle');
 const dicomSlicesFooterToggle=document.querySelector('#dicomSlicesFooterToggle');
+const dicomViewPicker=document.querySelector('#dicomViewPicker');
+const dicomViewPickerSelect=document.querySelector('#dicomViewPickerSelect');
 const openDicomStage=document.querySelector('#openDicomStage');
 const closeStage=document.querySelector('#closeDicomStage');
 const openCombinedButton=document.querySelector('#openDicomAndScan');
@@ -105,9 +108,11 @@ const planes=[
 ].map((plane,i)=>{
   const panel=grid.querySelectorAll('[data-dicom-plane]')[i];
   const canvas=panel.querySelector('canvas');
-  return {...plane,panel,canvas,context:canvas.getContext('2d',{alpha:false}),range:panel.querySelector('input'),counter:panel.querySelector('output')};
+  const axisName=['axial','coronal','sagittal'][i];
+  panel.dataset.dicomAxis=axisName;
+  return {...plane,axisName,panel,canvas,context:canvas.getContext('2d',{alpha:false}),range:panel.querySelector('input'),counter:panel.querySelector('output')};
 });
-let worker,preview,volume,request=0,frame=0,dicomCaseBackup=null,activeArchiveFile=null,activeArchiveObjectPath=null,activeArchiveSeries=0,layerRequest=0,nerveLayer=null,segmentationGroup=null,segmentationSegments=[],nerveTraceActive=false,nervePoints=[],registration=null,selectedPinTrajectory=null,dicomMarkGroup=null,dicomMarkSerial=0,directDrag=null,suppressNextDirectClick=false,selectionMode=false,moveSelectionMode=false,selectionDrag=null;
+let worker,preview,volume,request=0,frame=0,dicomCaseBackup=null,activeArchiveFile=null,activeArchiveObjectPath=null,activeArchiveSeries=0,layerRequest=0,nerveLayer=null,segmentationGroup=null,segmentationSegments=[],nerveTraceActive=false,nervePoints=[],registration=null,selectedPinTrajectory=null,dicomMarkGroup=null,dicomMarkSerial=0,directDrag=null,suppressNextDirectClick=false,selectionMode=false,moveSelectionMode=false,selectionDrag=null,currentExamView='composite';
 const selectedLayerIds=new Set();
 const layerDisplay={primaryOpacity:1,secondaryThreshold:-350,nerveOpacity:1,marksOpacity:1,segmentationOpacity:1,segmentationVisible:true,marksVisible:true};
 const derivedControls=new Map();
@@ -192,6 +197,11 @@ document.querySelector('#dicomExportProvenance')?.addEventListener('click',()=>{
 });
 const point=[0,0,0];
 const workbench=createDicomWorkbench((next,detail)=>{
+  if(detail?.marksChanged){
+    syncDicomAnnotations(Array.isArray(detail.marks)?detail.marks:[]);
+    queueDraw();
+    return;
+  }
   if(detail?.completedMark){
     addDicomAnnotation(detail.completedMark);
     queueDraw();
@@ -298,15 +308,18 @@ if(viewportFooter)new ResizeObserver(()=>{
   viewport.parentElement.style.setProperty('--viewport-footer-height',`${Math.ceil(viewportFooter.getBoundingClientRect().height)}px`);
 }).observe(viewportFooter);
 function setExamView(view){
+  const individual=['axial','coronal','sagittal'].includes(view);
   const isComposite=view==='composite',is3d=view==='3d',is2d=view==='2d';
-  // Keep the dock shell and view switch available in every mode. Hiding the
-  // whole dock on 3D made it impossible to return to the cuts without
-  // reopening the exam menu.
-  sliceDock.hidden=!volume;
+  if(!isComposite&&!is3d&&!is2d&&!individual)view='composite';
+  currentExamView=view;
+  // The selector remains available in the footer, while the cuts dock only
+  // occupies canvas space when a cut view is actually requested.
+  sliceDock.hidden=!volume||is3d;
   grid.hidden=is3d;
   grid.classList.toggle('view-composite',isComposite);
   grid.classList.toggle('view-3d',is3d);
   grid.classList.toggle('view-2d',is2d);
+  for(const axis of ['axial','coronal','sagittal'])grid.classList.toggle(`view-${axis}`,view===axis);
   for(const [button,selected] of [[viewComposite,isComposite],[view3d,is3d],[view2d,is2d]]){
     button.classList.toggle('is-active',selected);
     button.setAttribute('aria-selected',String(selected));
@@ -315,15 +328,19 @@ function setExamView(view){
     ? '3D no palco · cortes sincronizados neste painel'
     : is3d
       ? 'Gire, aproxime e examine o volume completo em 3D'
-      : 'Use a roda ou os controles para navegar pelos cortes';
+      : individual
+        ? `${view[0].toUpperCase()+view.slice(1)} · use a roda ou o controle para navegar`
+        : 'Use a roda ou os controles para navegar pelos cortes';
   sliceDockHint.textContent=is3d
-    ? 'Vista 3D ativa · use os botões acima para voltar aos cortes.'
+    ? 'Vista 3D ativa · use o seletor inferior para abrir um corte.'
     : 'Arraste o canto inferior direito para redimensionar.';
   if(closeSlicesButton){
     closeSlicesButton.textContent='Ocultar';
     closeSlicesButton.setAttribute('aria-label','Ocultar painel de cortes');
     closeSlicesButton.title='Ocultar painel de cortes';
   }
+  if(dicomViewPickerSelect)dicomViewPickerSelect.value=view;
+  if(dicomViewPicker)dicomViewPicker.hidden=!volume;
   requestAnimationFrame(()=>{syncViewportSplit();preview?.resize?.();});
 }
 function focusSelectedPin(detail=selectedPinTrajectory){
@@ -357,6 +374,12 @@ function scenePointToVoxel(world){
 viewComposite.addEventListener('click',()=>setExamView('composite'));
 view3d.addEventListener('click',()=>{stopNerveTrace();setExamView('3d');});
 view2d.addEventListener('click',()=>setExamView('2d'));
+dicomViewPickerSelect?.addEventListener('change',event=>{
+  const next=event.target.value;
+  if(next==='3d')stopNerveTrace();
+  setExamView(next);
+  if(next!=='3d')requestAnimationFrame(drawSlices);
+});
 setExamView('composite');
 function activateStage(){
   if(!dicomCaseBackup)dicomCaseBackup={name:document.querySelector('#caseName')?.textContent||'',status:document.querySelector('#caseStatus')?.textContent||'',mesh:document.querySelector('#meshInfo')?.textContent||'',scale:document.querySelector('#scaleStatus')?.textContent||''};
@@ -400,14 +423,14 @@ function syncLayerControls(api=window.protese3D){
   if(selectionControls)selectionControls.hidden=!volume;
   if(dicomFooterToggle)dicomFooterToggle.hidden=!volume;
   if(dicomSlicesFooterToggle){
-    const cutsOpen=Boolean(volume&&!sliceDock.hidden);
-    dicomSlicesFooterToggle.hidden=!volume;
-    dicomSlicesFooterToggle.setAttribute('aria-pressed',String(cutsOpen));
-    dicomSlicesFooterToggle.textContent=cutsOpen?'▥ Ocultar cortes':'▥ Cortes DICOM';
-    dicomSlicesFooterToggle.title=cutsOpen?'Ocultar painel de cortes DICOM':'Abrir painel de cortes DICOM';
+    // The compact selector below the canvas replaces the old toggle so the
+    // footer has one clear entry point for 3D, composite and individual cuts.
+    dicomSlicesFooterToggle.hidden=true;
   }
+  if(dicomViewPicker)dicomViewPicker.hidden=!volume;
+  if(dicomViewPickerSelect&&volume)dicomViewPickerSelect.value=currentExamView;
   modelLayerToggle.disabled=!hasScan;
-  modelLayerToggle.closest('label').querySelector('span').textContent=hasScan?'Escaneamento intraoral · STL carregado':'Escaneamento intraoral · sem STL';
+  modelLayerToggle.closest('label').querySelector('span').textContent=hasScan?'Escaneamento STL · carregado':'Escaneamento STL';
   if(!hasScan)modelLayerToggle.checked=false;
   syncDicomLayerVisibility();
   api?.setAnatomyLayerVisible?.(modelLayerToggle.checked);
@@ -420,11 +443,11 @@ function syncLayerControls(api=window.protese3D){
   const hasNerveSeg=segmentationSegments.some(segment=>segment.nerve);
   nerveLayerToggle.disabled=!hasNerveSeg&&nervePoints.length<2;
   nerveLayerToggle.checked=Boolean((hasNerveSeg||nervePoints.length>1)&&(nerveLayer?.visible!==false));
-  nerveLayerToggle.closest('label').querySelector('span').textContent=hasNerveSeg?`Nervo/canal · DICOM SEG (${segmentationSegments.filter(segment=>segment.nerve).length})`:nervePoints.length>1?`Traçado manual · ${nervePoints.length} pontos`:'Traçado manual · sem pontos';
+  nerveLayerToggle.closest('label').querySelector('span').textContent=hasNerveSeg?`Canal · SEG (${segmentationSegments.filter(segment=>segment.nerve).length})`:nervePoints.length>1?`Canal manual · ${nervePoints.length} pontos`:'Canal manual';
   confirmScanMmButton.disabled=!hasScan||unitsConfirmed;
-  confirmScanMmButton.textContent=unitsConfirmed?'STL em mm assumido':'Confirmar STL em mm';
+  confirmScanMmButton.textContent=unitsConfirmed?'STL em mm':'Confirmar mm';
   registerScanButton.disabled=!volume||!hasScan||!unitsConfirmed||Boolean(registration);
-  registerScanButton.textContent=lastRegistration?'Refazer registro por pontos':'Registrar por 3 pares';
+  registerScanButton.textContent=lastRegistration?'Refazer registro':'Registrar 3 pares';
   if(alignTarget){
     const selected=alignTarget.value||'dicom';
     const targetOptions=[new Option('TC','dicom'),new Option('STLs','stl-group')];
@@ -761,6 +784,14 @@ function addDicomAnnotation(mark){
   }
   syncDicomLayerVisibility();
 }
+function syncDicomAnnotations(marks){
+  // Rebuild the lightweight 3D representation from the workbench snapshot.
+  // This makes undo/redo and view changes authoritative instead of leaving
+  // orphaned lines from an earlier 2D state in the scene.
+  clearDicomMarks();
+  for(const mark of Array.isArray(marks)?marks:[])addDicomAnnotation(mark);
+  syncDicomLayerVisibility();
+}
 function clearDicomSegmentations(){
   if(segmentationGroup){segmentationGroup.traverse(node=>{node.geometry?.dispose();node.material?.dispose?.();});segmentationGroup.parent?.remove(segmentationGroup);}
   segmentationGroup=null;segmentationSegments=[];layerDisplay.segmentationVisible=true;layerDisplay.segmentationOpacity=1;
@@ -795,7 +826,7 @@ function createDicomSegmentationLayers(){
   });
   const nerveCount=segmentationSegments.filter(segment=>segment.nerve).length;
   nerveLayerToggle.checked=nerveCount>0||nervePoints.length>1;
-  nerveLayerToggle.closest('label').querySelector('span').textContent=nerveCount?`Nervo/canal · DICOM SEG (${nerveCount})`:nervePoints.length>1?`Traçado manual · ${nervePoints.length} pontos`:'Traçado manual · sem pontos';
+  nerveLayerToggle.closest('label').querySelector('span').textContent=nerveCount?`Canal · SEG (${nerveCount})`:nervePoints.length>1?`Canal manual · ${nervePoints.length} pontos`:'Canal manual';
   segmentationGroup.visible=layerDisplay.segmentationVisible;
   syncDicomLayerVisibility();
   window.dispatchEvent(new Event('exo-dicom-thickness-reference-ready'));
@@ -1054,6 +1085,8 @@ function resetExam(){
   registration=null;lastRegistration=null;clearRegistrationMarkers();
   cancelRegistrationButton.hidden=true;confirmRegistrationButton.hidden=true;
   sliceDock.hidden=true;
+  currentExamView='3d';
+  if(dicomViewPicker)dicomViewPicker.hidden=true;
   if(dicomSlicesFooterToggle){
     dicomSlicesFooterToggle.hidden=true;
     dicomSlicesFooterToggle.setAttribute('aria-pressed','false');
@@ -1072,6 +1105,7 @@ function resetExam(){
   dicomMarkGroup=null;
   clearDicomSegmentations();
   volume=undefined;
+  if(dicomViewPicker)dicomViewPicker.hidden=true;
   nerveLayer=null;nervePoints.length=0;nerveLayerToggle.checked=false;
   boneLayerToggle.checked=true;softTissueLayerToggle.checked=false;softTissueOpacity.value='0.24';modelLayerToggle.checked=Boolean(window.protese3D?.hasIntraoralScan?.());nerveLayerToggle.checked=false;
   Object.assign(layerDisplay,{primaryOpacity:1,secondaryThreshold:-350,nerveOpacity:1,marksOpacity:1,segmentationOpacity:1,segmentationVisible:true,marksVisible:true});
@@ -1170,7 +1204,33 @@ function getThicknessReferences(){
   }
   return [{number:null,label:'Contorno ósseo derivado do DICOM',positions:positions.slice(0,offset),voxelSpacingMm:volume.spacing.slice(),mappedFrames:0,registrationConfirmed,source:'DICOM derivado por limiar',thresholdHu:Number.isFinite(surface.userData.thresholdHu)?surface.userData.thresholdHu:650}];
 }
-window.exoDicomPersistence={openArchive,getArchiveFile:()=>activeArchiveFile,getArchiveObjectPath:()=>activeArchiveObjectPath,getSeriesIndex:()=>activeArchiveSeries,getSpatialState,restoreSpatialState,isRestoring:()=>restoringSpatialState,getThicknessReferences};
+function reviewGingivaSegment({outer,inner,thicknessMm,referenceLabel}){
+  if(!volume||!preview?.mesh||!lastRegistration||!window.protese3D?.isUnitScaleConfirmed?.())return false;
+  const toMm=world=>scenePointToVoxel(world).map((n,i)=>n*volume.spacing[i]);
+  const a=toMm(outer),b=toMm(inner);
+  const distance=Math.hypot(...a.map((n,i)=>n-b[i]));
+  if(Math.abs(distance-thicknessMm)>Math.max(.01,thicknessMm*.001))return false;
+  const frame=makeSegmentFrame(volume,a,b);
+  if(!frame)return false;
+  const image=renderGingivaReviewFrame(volume,frame,480,Math.max(1,Number(windowInput.value)),Number(levelInput.value));
+  const dialog=document.createElement('dialog');
+  const heading=document.createElement('h2');heading.textContent='Conferência da estimativa no corte DICOM';
+  const summary=document.createElement('p');
+  summary.textContent=thicknessMm.toLocaleString('pt-BR',{maximumFractionDigits:2})+' mm · '+referenceLabel+' · revisão profissional obrigatória.';
+  const legend=document.createElement('p');legend.textContent='Branco: gengiva externa. Amarelo: referência interna. O corte contém os dois pontos.';
+  const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+  canvas.style.maxWidth='100%';canvas.setAttribute('role','img');canvas.setAttribute('aria-label',legend.textContent);
+  const ctx=canvas.getContext('2d');if(!ctx)return false;
+  ctx.putImageData(new ImageData(image.data,image.width,image.height),0,0);
+  const [x1,x2]=frame.endpointFractions.map(n=>n*(canvas.width-1)),y=(canvas.height-1)/2;
+  ctx.strokeStyle='#f5d04d';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x1,y);ctx.lineTo(x2,y);ctx.stroke();
+  for(const [x,color] of [[x1,'#fff'],[x2,'#f5d04d']]){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,5,0,2*Math.PI);ctx.fill();}
+  const close=document.createElement('button');close.type='button';close.textContent='Fechar';close.onclick=()=>dialog.close();
+  dialog.setAttribute('aria-label',heading.textContent);dialog.style.maxWidth='min(560px, 92vw)';
+  dialog.append(heading,summary,canvas,legend,close);document.body.append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();return true;
+}
+window.exoDicomPersistence={openArchive,reviewGingivaSegment,getArchiveFile:()=>activeArchiveFile,getArchiveObjectPath:()=>activeArchiveObjectPath,getSeriesIndex:()=>activeArchiveSeries,getSpatialState,restoreSpatialState,isRestoring:()=>restoringSpatialState,getThicknessReferences};
 async function openCombinedFiles(files){
   if(!files.length)return;
   activateStage();
@@ -1277,8 +1337,9 @@ async function showVolume(next){
   try{
     // Show the decoded slices before building the CPU-intensive 3D surface.
     // Yield one frame so the browser can paint them and the progress message.
-    grid.hidden=false;
-    setExamView('composite');
+    // Start on the uncluttered 3D view. The compact picker lets the user open
+    // all cuts or just one plane without covering the model on load.
+    setExamView('3d');
     status.textContent='Cortes carregados · preparando a superfície 3D…';
     drawSlices();
     await new Promise(resolve=>requestAnimationFrame(resolve));
@@ -1551,8 +1612,7 @@ traceNerveButton.addEventListener('click',()=>nerveTraceActive?stopNerveTrace():
 openSlicesButton.addEventListener('click',()=>{if(!volume)return;grid.hidden=false;stopNerveTrace();setExamView('2d');requestAnimationFrame(drawSlices);});
 closeSlicesButton.addEventListener('click',()=>{
   stopNerveTrace();
-  sliceDock.hidden=true;
-  syncViewportSplit();
+  setExamView('3d');
   syncLayerControls();
 });
 openDicomStage?.addEventListener('click',()=>{

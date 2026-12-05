@@ -1,4 +1,4 @@
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import * as THREE from './vendor/three/build/three.module.js';
 
 // Translate camera and target together, preserving orientation, zoom and all
 // model coordinates. Distance is converted from screen pixels at target depth.

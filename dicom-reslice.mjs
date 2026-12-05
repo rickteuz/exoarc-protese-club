@@ -55,6 +55,23 @@ export function makeFrame(v,kind,fraction,curve=[],palate=[]){
   if(result.projection)result.projectionRay=(x,y)=>{const point=result.map(x,y);return [[0,point[1],point[2]],[result.depth,point[1],point[2]]];};
   return result;
 }
+export function makeSegmentFrame(volume, outer, inner) {
+  if (outer?.length !== 3 || inner?.length !== 3 ||
+      !volume?.spacing?.every(s=>Number.isFinite(s)&&s>0) ||
+      ![outer,inner].every(p=>p.every((x,i)=>Number.isFinite(x)&&x>=-1e-9&&x<=(volume.dimensions[i]-1)*volume.spacing[i]+1e-9))) return null;
+  const delta=inner.map((x,i)=>x-outer[i]), distance=length(delta);
+  if (!(distance>1e-6)) return null;
+  const u=mul(delta,1/distance);
+  const axis=Math.abs(u[2])<.85?[0,0,1]:[0,1,0];
+  const v0=axis.map((x,i)=>x-u[i]*axis.reduce((sum,value,j)=>sum+value*u[j],0));
+  const v=mul(v0,1/length(v0));
+  const center=mul(add(outer,inner),.5), width=distance+12, height=width*.72;
+  return {
+    width,height,
+    endpointFractions:[.5-distance/(2*width),.5+distance/(2*width)],
+    map:(x,y)=>add(center,add(mul(u,(x-.5)*width),mul(v,(.5-y)*height)))
+  };
+}
 export function patientPoint(v,p){return v.origin.map((n,i)=>n+v.directions.reduce((sum,axis,j)=>sum+axis[i]*p[j],0));}
 export function renderFrame(v,frame,size,windowWidth,level){
   const width=size,height=Math.max(2,Math.round(size*frame.height/frame.width));

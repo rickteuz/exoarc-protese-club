@@ -1,4 +1,4 @@
-import * as THREE from './geometry-deps/node_modules/three/build/three.module.js';
+import * as THREE from './vendor/three/build/three.module.js';
 
 // A triangle hierarchy retains the original scan instead of fitting a plane
 // through a decimated point cloud. No anatomical inside/outside is inferred.
@@ -66,7 +66,7 @@ export function createSurfaceProjector(positions) {
   };
   // Test both sets of edges: a small scan triangle can pierce a much larger
   // plate face without any of the plate's edges crossing the scan.
-  project.crossingPoints=(vertices,indices,offset=[0,0,0],limit=Infinity)=>{
+  project.crossingPoints=(vertices,indices,offset=[0,0,0],limit=Infinity,accept=()=>true)=>{
     const face=new THREE.Triangle(),box=new THREE.Box3();
     const shift=new THREE.Vector3(...offset),ray=new THREE.Ray(),hit=new THREE.Vector3();
     function edgeCrossing(a,b,triangle){
@@ -96,7 +96,9 @@ export function createSurfaceProjector(positions) {
       face.c.fromArray(vertices,3*indices[i+2]).add(shift);
       box.makeEmpty().expandByPoint(face.a).expandByPoint(face.b).expandByPoint(face.c);
       if(visit(root)){
-        crossings.push(hit.toArray());
+        const point=hit.toArray();
+        if(!accept(point))continue;
+        crossings.push(point);
         if(crossings.length>=limit)break;
       }
     }
