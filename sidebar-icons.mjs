@@ -90,7 +90,7 @@ const ICON_MARKUP = {
 };
 
 function decorate(element, name) {
-  if (!element || element.querySelector(':scope > svg')) return;
+  if (!element || element.querySelector('svg') || element.matches('.visual-insert-card,.visual-action-hero,.visual-export-btn')) return;
   const markup = ICON_MARKUP[name];
   if (!markup) return;
   const ns = 'http://www.w3.org/2000/svg';
@@ -128,10 +128,6 @@ export function decorateSidebars() {
     ['#structureTab', 'structure'],
     ['#pinsTab', 'pin'],
     ['#fitBtn', 'focus'],
-    ['#quickInsertPin', 'pin'],
-    ['#movePlate', 'move'],
-    ['#exportProtocol', 'review'],
-    ['#exportReport', 'download'],
   ]) {
     decorate(document.querySelector(selector), icon);
   }

@@ -10,7 +10,8 @@ import { heightPosition } from './pin-height.mjs';
 import { buildFailureGuidance } from './build-guidance.mjs?v=5';
 import { buildPlacementGuideRoute, buildPlacementGuideGeometry } from './placement-guide.mjs?v=1';
 import { ensureBoxProjectedUVs, computeWeldedStlNormals, applyRealisticStlMaterial, REALISTIC_STL_PROFILES } from './stl-materials.mjs?v=3';
-import { diagnoseContactRemediation } from './contact-remediation.mjs?v=2';
+import { diagnoseContactRemediation } from './contact-remediation.mjs?v=3';
+import { measureCoaxialFeature } from './diameter-gauge.mjs?v=1';
 import { shiftedBounds, placementStamp } from './structure-placement.mjs';
 import { viewBasisFromSize } from './stl-view.mjs';
 import { computeVertexDistanceMap, MAX_GINGIVA_PENETRATION_MM, pointInExemptRegion } from './distance-map.mjs?v=9';
@@ -19,7 +20,7 @@ import { alignSurfaceNormalsToPins, signedSurfaceClearance } from './surface-cle
 import { createSurfaceProjector } from './surface-projector.mjs?v=4';
 import { analyzeScanGeometry } from './scan-analysis.mjs';
 import { pickRulerPoint, rulerDistance, rulerPointVisible } from './ruler.mjs';
-import { decorateSidebars } from './sidebar-icons.mjs?v=3';
+import { decorateSidebars } from './sidebar-icons.mjs?v=4';
 import { installCtrlPan } from './viewport-navigation.mjs';
 import { findDicomSurface, fitDistanceForBox, dicomViewDirections } from './dicom-registration.mjs';
 import { fitBmf24Geometry } from './screw-model.mjs';
@@ -30,7 +31,8 @@ import { summarizeMeshQuality } from './phase5-quality.mjs';
 import { verifyExportedStl } from './phase6-export-verification.mjs';
 import { buildReproducibilityRecord, createInputProvenance } from './phase7-reproducibility.mjs';
 import { measureGingivaPoint, measureGingivaThickness, thicknessAvailabilityReason, pickGingivaBoundary } from './gingiva-thickness.mjs';
-import { miniPillarVisualProfiles } from './mini-pillar-visual.mjs';
+import { miniPillarVisualProfiles } from './mini-pillar-visual.mjs?v=4';
+import { SUPERSTRUCTURE_BAR_MODELS } from './superstructure-geometry.mjs?v=2';
 import { compactScrewNumbers, compactMiniPillarNumbers, remapCurveEdits } from './component-numbering.mjs';
 import { DEFAULT_BONE_SUPPORT } from './bone-support.mjs';
 import { resolveComponentDefinitions } from './component-catalog.mjs';
@@ -106,6 +108,9 @@ const anatomy=new THREE.Group(), upper=new THREE.Group(), lower=new THREE.Group(
 const miniPillarMarkers={upper:new THREE.Group(),lower:new THREE.Group()};
 miniPillarMarkers.upper.name='upper-mini-pillars';miniPillarMarkers.lower.name='lower-mini-pillars';
 upper.add(miniPillarMarkers.upper);lower.add(miniPillarMarkers.lower);
+const tiBaseMarkers={upper:new THREE.Group(),lower:new THREE.Group()};
+tiBaseMarkers.upper.name='upper-tibases';tiBaseMarkers.lower.name='lower-tibases';
+upper.add(tiBaseMarkers.upper);lower.add(tiBaseMarkers.lower);
 const upperToothLabels=new THREE.Group(), lowerToothLabels=new THREE.Group();
 upperToothLabels.name='upper-tooth-labels';lowerToothLabels.name='lower-tooth-labels';
 upper.add(upperToothLabels);lower.add(lowerToothLabels);scene.add(anatomy);anatomy.add(upper,lower);
@@ -115,6 +120,8 @@ let importedSTLLayers=[];
 let viewBasis={front:[0,0,1],top:[0,1,0],side:[1,0,0]};
 let surfaceReferenceByJaw={upper:null,lower:null},boneSurfaceReferenceByJaw={upper:null,lower:null},surfaceRevision=0;
 let plate=null, platePivot=null, plateSignature='', buildId=0, plateVolume=0, plateBaseAudit=null, placementCheckTimer=0, contactMarker=null, contactOverlay=null, contactOverlayMask=null, gingivaThicknessOverlay=null, gingivaThicknessMapData=null, gingivaThicknessMapActive=false, gingivaHoverGuide=null, gingivaRaycastMeshes={lower:null,upper:null}, localReliefMm=0, localReliefSpan=null;
+let superstructure=null, superstructurePivot=null, superstructureReport=null, superstructureStyle='square', superstructureBuildId=0, singularTiBaseGeometry=null, singularTiBaseName='';
+let prosthesisFitGroup=null, prosthesisFitReport=null, prosthesisFitBuildId=0, explodedViewMm=0, generatedProsthesisGroup=null;
 let automaticPlanningStamp='';
 let planningReferenceCache={key:'',outer:null,bone:null};
 let planningReviewStamp='';
@@ -350,7 +357,9 @@ function disposeObject(o){o.traverse(n=>{n.geometry?.dispose();for(const materia
 const clipPlane=new THREE.Plane(new THREE.Vector3(0,0,-1),0);
 let distanceMapActive=true, wizardStep=1, crossSectionFocus=null;
 function applyClippingPlanes(){const enabled=Boolean($('#crossSectionToggle')?.checked);const axis=$('#crossSectionAxis')?.value||'z';const offset=Number($('#crossSectionRange')?.value)||0;if(crossSectionFocus){clipPlane.normal.copy(crossSectionFocus.normal);clipPlane.constant=crossSectionFocus.constant;}else{clipPlane.normal.set(axis==='x'?-1:0,axis==='y'?-1:0,axis==='z'?-1:0);clipPlane.constant=offset;}const planes=enabled?[clipPlane]:[];for(const m of surfaces){m.material.clippingPlanes=planes;m.material.needsUpdate=true;}if(plate){plate.material.clippingPlanes=planes;plate.material.needsUpdate=true;}if($('#crossSectionValue'))$('#crossSectionValue').textContent=crossSectionFocus?'eixo selecionado':offset.toFixed(1).replace('.',',')+' mm';if($('#crossSectionBar'))$('#crossSectionBar').hidden=!enabled;if($('#pillCrossSection')){$('#pillCrossSection').classList.toggle('active',enabled);$('#pillCrossSection').setAttribute('aria-pressed',String(enabled));}}
- function clear({preserveDicom=false}={}){setRightPlanningContext?.('planning');showInspectorTab?.('planning');if(!preserveDicom)window.protese3D?.unmountDicomLayer();currentSTLProject=null;endSurfaceDrag(true);transform.detach();selected=null;selectedMiniPillar=null;miniPillars=[];miniPillarSerial=0;crossSectionFocus=null;removePlate();removeGingivaThicknessMap();renderImportedLayerList();platePlacement.set(0,0,0);syncPlateControls();if($('#cancelBuild').disabled===false)cancelCalculation();buildId++;clearTimeout(buildTimer);$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;$('#buildPlate').textContent='Gerar prévia';$('#footerState').textContent='Adicione pinos ou use o exemplo para começar.';$('#footerState').className='footer-state';$('#plateStatus').textContent='Nenhuma estrutura gerada.';$('#buildGuidance').textContent='A prévia aparece após posicionar pelo menos dois pinos na mesma arcada.';$('#buildGuidance').className='help';$('#buildGuidance').setAttribute('role','status');$('#sizeHint').textContent='As medidas são aplicadas automaticamente quando existe uma prévia.';$('#sizeHint').className='size-hint';for(const [id,value] of Object.entries({plateWidth:4,plateThickness:1.5,plateHole:3,plateOffset:0,supportHeight:4,washerOuter:5,washerHeight:.8,boneSupportEnabled:true,boneSupportClearance:DEFAULT_BONE_SUPPORT.clearanceMm,meshTolerance:.02,plateJaw:'lower'}))$('#'+id).type==='checkbox'?$('#'+id).checked=value:$('#'+id).value=value;syncDimensionControls();showInspectorTab('planning');$('#isolatePlate').checked=false;$('#showPins').checked=true;$('#showPinNumbers').checked=true;$('#showToothNames').checked=false;$('#anatomyOpacity').value=100;if($('#pillTransparency')){$('#pillTransparency').classList.remove('active');$('#pillTransparency').setAttribute('aria-pressed','false');}if($('#crossSectionToggle'))$('#crossSectionToggle').checked=false;if($('#distanceMapToggle'))$('#distanceMapToggle').checked=true;if($('#pillDistanceMap')){$('#pillDistanceMap').classList.add('active');$('#pillDistanceMap').setAttribute('aria-pressed','true');}if($('#gingivaThicknessFooterToggle')){$('#gingivaThicknessFooterToggle').setAttribute('aria-pressed','false');$('#gingivaThicknessFooterToggle').textContent='Mapa de espessura';}gingivaThicknessMapActive=false;distanceMapActive=true;applyClippingPlanes();for(const id of ['upperToggle','lowerToggle','bonesToggle'])$('#'+id).checked=true;for(const group of [upper,lower]){for(const child of [...group.children]){if(child===upperToothLabels||child===lowerToothLabels||child===miniPillarMarkers.upper||child===miniPillarMarkers.lower||child===placementGhost||child===placementGuideGroup)continue;disposeObject(child);group.remove(child);}group.visible=true;group.position.set(0,0,0);group.rotation.set(0,0,0);group.scale.set(1,1,1);}if(typeof hidePlacementGhost==='function')hidePlacementGhost();if(typeof clearPlacementGuideMesh==='function')clearPlacementGuideMesh();for(const group of [upperToothLabels,lowerToothLabels]){for(const child of [...group.children]){disposeObject(child);group.remove(child);}group.visible=true;}refreshMiniPillarMarkers();surfaces=[];surfaceReferenceByJaw={upper:null,lower:null};surfaceRevision++;localReliefMm=0;pins=[];serial=0;undoStates=[];undoIndex=-1;historyButtons();$('#jawOpening').value=0;$('#jawValue').textContent='0°';refreshList();syncFields();}
+ function clear({preserveDicom=false}={}){setRightPlanningContext?.('planning');showInspectorTab?.('planning');if(!preserveDicom)window.protese3D?.unmountDicomLayer();currentSTLProject=null;endSurfaceDrag(true);transform.detach();selected=null;selectedMiniPillar=null;miniPillars=[];miniPillarSerial=0;crossSectionFocus=null;removePlate();removeGingivaThicknessMap();renderImportedLayerList();platePlacement.set(0,0,0);syncPlateControls();if($('#cancelBuild').disabled===false)cancelCalculation();buildId++;clearTimeout(buildTimer);$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;$('#buildPlate').textContent='Gerar prévia';$('#footerState').textContent='Adicione pinos ou use o exemplo para começar.';$('#footerState').className='footer-state';$('#plateStatus').textContent='Nenhuma estrutura gerada.';$('#buildGuidance').textContent='A prévia aparece após posicionar pelo menos dois pinos na mesma arcada.';$('#buildGuidance').className='help';$('#buildGuidance').setAttribute('role','status');$('#sizeHint').textContent='As medidas são aplicadas automaticamente quando existe uma prévia.';$('#sizeHint').className='size-hint';for(const [id,value] of Object.entries({plateWidth:4,plateThickness:1.5,plateHole:3,plateOffset:0,supportHeight:4,washerOuter:5,washerHeight:.8,boneSupportEnabled:true,boneSupportClearance:DEFAULT_BONE_SUPPORT.clearanceMm,meshTolerance:.02,plateJaw:'lower'}))$('#'+id).type==='checkbox'?$('#'+id).checked=value:$('#'+id).value=value;syncDimensionControls();showInspectorTab('planning');$('#isolatePlate').checked=false;$('#showPins').checked=true;$('#showPinNumbers').checked=true;$('#showToothNames').checked=false;$('#anatomyOpacity').value=100;if($('#pillTransparency')){$('#pillTransparency').classList.remove('active');$('#pillTransparency').setAttribute('aria-pressed','false');}if($('#crossSectionToggle'))$('#crossSectionToggle').checked=false;if($('#distanceMapToggle'))$('#distanceMapToggle').checked=true;if($('#pillDistanceMap')){$('#pillDistanceMap').classList.add('active');$('#pillDistanceMap').setAttribute('aria-pressed','true');}if($('#gingivaThicknessFooterToggle')){$('#gingivaThicknessFooterToggle').setAttribute('aria-pressed','false');$('#gingivaThicknessFooterToggle').textContent='Mapa de espessura';}gingivaThicknessMapActive=false;distanceMapActive=true;applyClippingPlanes();for(const id of ['upperToggle','lowerToggle','bonesToggle'])$('#'+id).checked=true;if(typeof removeSuperstructure==='function')removeSuperstructure();
+if(typeof clearProsthesisFitTest==='function')clearProsthesisFitTest();
+for(const group of [upper,lower]){for(const child of [...group.children]){if(child===upperToothLabels||child===lowerToothLabels||child===miniPillarMarkers.upper||child===miniPillarMarkers.lower||child===tiBaseMarkers.upper||child===tiBaseMarkers.lower||child===placementGhost||child===placementGuideGroup)continue;disposeObject(child);group.remove(child);}group.visible=true;group.position.set(0,0,0);group.rotation.set(0,0,0);group.scale.set(1,1,1);}if(typeof hidePlacementGhost==='function')hidePlacementGhost();if(typeof clearPlacementGuideMesh==='function')clearPlacementGuideMesh();for(const group of [upperToothLabels,lowerToothLabels]){for(const child of [...group.children]){disposeObject(child);group.remove(child);}group.visible=true;}refreshMiniPillarMarkers();surfaces=[];surfaceReferenceByJaw={upper:null,lower:null};surfaceRevision++;localReliefMm=0;pins=[];serial=0;undoStates=[];undoIndex=-1;historyButtons();$('#jawOpening').value=0;$('#jawValue').textContent='0°';refreshList();syncFields();}
 function fit(){if(dicomLayer){fitDicomLayer(dicomLayer);return;}anatomy.updateMatrixWorld(true);const b=new THREE.Box3();if(plate&&$('#isolatePlate')?.checked)b.expandByObject(plate);else surfaces.filter(visibleSurface).forEach(m=>b.expandByObject(m));if(b.isEmpty())return;const c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3());const d=Math.max(s.x,s.y,s.z)*1.8;orbit.target.copy(c);camera.position.copy(c).add(new THREE.Vector3(d*.35,d*.5,d));orbit.minDistance=5;orbit.maxDistance=d*8;camera.far=d*20;camera.updateProjectionMatrix();orbit.update();}
 let dicomLayer=null,dicomCameraState=null;
 function fitDicomLayer(layer){
@@ -715,10 +724,14 @@ function prostheticCupProfile(baseDiameter,topDiameter,height){
 }
 function refreshMiniPillarMarkers(){
   const isCurrentPreview=plate&&plateSignature===signature();
+  const showTiBases=$('#showTiBasesToggle')?.checked!==false;
   for(const [jaw,group] of Object.entries(miniPillarMarkers)){
     if(group.children.includes(transform.object))transform.detach();
     for(const child of [...group.children]){group.remove(child);disposeObject(child);}
     group.position.set(0,0,0);
+    const tbGroup=tiBaseMarkers[jaw];
+    for(const child of [...tbGroup.children]){tbGroup.remove(child);disposeObject(child);}
+    tbGroup.position.set(0,0,0);
     for(const pillar of miniPillars.filter(item=>item.jaw===jaw)){
       const normalArray=pillar.normal||pillar.previewNormal;
       if(!Array.isArray(pillar.position||pillar.previewPosition)||!Array.isArray(normalArray))continue;
@@ -726,41 +739,94 @@ function refreshMiniPillarMarkers(){
       // Keep the selected pillar in its editable anatomy pose.  A generated
       // seat is useful for review, but it is not a stable transform target:
       // moving/rotating from that seat would apply the plate offset twice.
-      const built=Boolean(isCurrentPreview&&pillar!==selectedMiniPillar&&buildReport?.miniPillars?.some(item=>item.id===pillar.id));
-      const normal=new THREE.Vector3(...normalArray).normalize();
+      const hasBuiltSeat=Boolean(isCurrentPreview&&Array.isArray(pillar.previewPosition)&&buildReport?.miniPillars?.some(item=>item.id===pillar.id));
+      const activelyRotating=pillar===selectedMiniPillar&&['rotate','miniPillarRotate'].includes(tool);
+      const built=Boolean(hasBuiltSeat&&!activelyRotating);
+      const upright=$('#miniPillarUprightToggle')?.checked!==false;
+      const effectiveNormalArray=(built&&Array.isArray(pillar.previewNormal))
+        ?pillar.previewNormal
+        :(upright?uprightMiniPillarNormal(jaw,Array.isArray(normalArray)?new THREE.Vector3(...normalArray):null).toArray():normalArray);
+      const normal=new THREE.Vector3(...effectiveNormalArray).normalize();
       const anchor=pillar.position||pillar.previewPosition;
       const washerRise=Math.max(0,(Number($('#washerHeight').value)||0)-Math.min(.6,(Number($('#washerHeight').value)||0)*.75));
       const rise=(Number($('#plateOffset').value)||0)+(Number($('#plateThickness').value)||1.5)+washerRise;
       const top=Array.isArray(pillar.position)?new THREE.Vector3(...anchor).addScaledVector(normal,rise):new THREE.Vector3(...anchor);
-      // While editing, put the transform origin at the anatomical base. The
-      // visual body is offset above it, so rotating never changes the contact
-      // point or makes the pillar jump laterally when the gizmo is released.
-      const editPose=!built&&pillar===selectedMiniPillar;
-      marker.position.copy(editPose?new THREE.Vector3(...anchor):built&&pillar.previewPosition?new THREE.Vector3(...pillar.previewPosition):top);
+      // Only switch to the raw anatomy pivot when actively rotating the pillar;
+      // mere selection must keep the mini pillar seated identically inside its cup.
+      const editPose=!built&&activelyRotating;
+      const seatPos=editPose?new THREE.Vector3(...anchor):built&&pillar.previewPosition?new THREE.Vector3(...pillar.previewPosition):top;
+      marker.position.copy(seatPos);
       marker.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),normal);
       const visualRoot=editPose?new THREE.Group():marker;
       if(editPose){visualRoot.position.y=rise;marker.add(visualRoot);}
-      const titanium=new THREE.MeshPhysicalMaterial({color:0xc7d1df,metalness:.9,roughness:.18,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.45,clearcoat:.18});
-      const brightTitanium=new THREE.MeshPhysicalMaterial({color:0xe0e8f2,metalness:.88,roughness:.14,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.7,clearcoat:.2});
-      const cupMaterial=new THREE.MeshPhysicalMaterial({color:0xc5cedb,metalness:.85,roughness:.19,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.4,side:THREE.DoubleSide});
+      const titanium=new THREE.MeshPhysicalMaterial({color:0xd2dce8,metalness:.93,roughness:.14,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.65,clearcoat:.24});
+      const brightTitanium=new THREE.MeshPhysicalMaterial({color:0xe8eff7,metalness:.94,roughness:.10,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.85,clearcoat:.30});
+      const cupMaterial=new THREE.MeshPhysicalMaterial({color:0xc8d2df,metalness:.88,roughness:.18,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.45,side:THREE.DoubleSide});
       const visual=miniPillarVisualProfiles(pillar);
       const lathe=profile=>new THREE.LatheGeometry(profile.map(([radius,y])=>new THREE.Vector2(radius,y)),64);
-      // The planning marker represents the exposed mini-pillar head only.
-      // Its long implant/body portion is not part of the generated structure
-      // and must not visually cross the gingiva. The crown remains normal to
-      // the local gingival frame, so it appears suspended over the topology.
-      const cone=new THREE.Mesh(lathe(visual.crown),brightTitanium);cone.userData.miniPillarId=pillar.id;visualRoot.add(cone);
-      const collarHeight=Math.min(.42,Math.max(.22,pillar.height*.08));
-      const collarProfile=[[0,0],[visual.collarDiameterMm/2,0],[visual.collarDiameterMm/2,collarHeight],[visual.bodyDiameterMm/2,collarHeight],[0,collarHeight]];
-      const collar=new THREE.Mesh(lathe(collarProfile),titanium);collar.userData.miniPillarId=pillar.id;collar.position.y=-collarHeight;visualRoot.add(collar);
-      const cupHeight=Math.min(1.1,Math.max(.65,pillar.height*.28));
-      if(!built){const cup=new THREE.Mesh(new THREE.LatheGeometry(prostheticCupProfile(pillar.baseDiameter,pillar.topDiameter,cupHeight),64),cupMaterial);cup.position.y=-.27;cup.userData.miniPillarId=pillar.id;visualRoot.add(cup);}
+      // Always render the complete prefabricated mini-pillar (Photo 1 + Drawing 2)
+      // unchanged whether the structure is generated or selected:
+      // flat anti-rotational lug (Ø4.00 / 3.40 mm) + neck (Ø2.50 mm) +
+      // collar (Ø4.80 mm) + conical head + M1.4 central bore.
+      const neckH=visual.neckHeightMm||.9;
+      const lugH=visual.lugHeightMm||1.35;
+      const footOffset=neckH+lugH;
+      const pillarBody=new THREE.Group();
+      pillarBody.position.y=footOffset;
+      visualRoot.add(pillarBody);
+
+      const cone=new THREE.Mesh(lathe(visual.crown),brightTitanium);cone.userData.miniPillarId=pillar.id;pillarBody.add(cone);
+      const boreDark=new THREE.MeshStandardMaterial({color:0x1b2129,metalness:.35,roughness:.75});
+      const boreCap=new THREE.Mesh(new THREE.CylinderGeometry(.68,.68,.35,24),boreDark);
+      boreCap.position.y=(visual.exposedHeightMm||pillar.height)-.22;boreCap.userData.miniPillarId=pillar.id;pillarBody.add(boreCap);
+      if(visual.neck){
+        const neckMesh=new THREE.Mesh(lathe(visual.neck),titanium);
+        neckMesh.userData.miniPillarId=pillar.id;
+        pillarBody.add(neckMesh);
+      }
+      const lugR=(visual.lugDiameterMm||4)/2, flatHalf=(visual.lugFlatWidthMm||3.4)/2;
+      const arcAngle=Math.acos(Math.min(1,flatHalf/lugR));
+      const lugShape=new THREE.Shape();
+      lugShape.absarc(0,0,lugR,-arcAngle,arcAngle,false);
+      lugShape.absarc(0,0,lugR,Math.PI-arcAngle,Math.PI+arcAngle,false);
+      lugShape.closePath();
+      const lugGeo=new THREE.ExtrudeGeometry(lugShape,{depth:lugH,bevelEnabled:true,bevelThickness:.08,bevelSize:.08,bevelSegments:2,curveSegments:24});
+      lugGeo.rotateX(Math.PI/2);
+      const lugMesh=new THREE.Mesh(lugGeo,brightTitanium);
+      lugMesh.position.y=-neckH;
+      lugMesh.userData.miniPillarId=pillar.id;
+      pillarBody.add(lugMesh);
+
       const canvas=document.createElement('canvas');canvas.width=192;canvas.height=96;
       const ctx=canvas.getContext('2d');ctx.fillStyle=pillar===selectedMiniPillar?'rgba(241,160,112,.9)':'rgba(214,224,233,.88)';ctx.beginPath();ctx.roundRect(8,8,176,80,38);ctx.fill();
       ctx.strokeStyle='rgba(49,70,91,.8)';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#172b44';ctx.font='700 38px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(`MP ${pillar.id}`,96,51);
       const label=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthTest:false,depthWrite:false}));
-      label.position.y=pillar.height+1.2;label.scale.set(2.6,1.3,1);label.renderOrder=37;label.userData.miniPillarId=pillar.id;label.userData.miniPillarNumberLabel=true;visualRoot.add(label);
+      label.position.y=footOffset+(visual.exposedHeightMm||pillar.height)+1.6;label.scale.set(2.6,1.3,1);label.renderOrder=37;label.userData.miniPillarId=pillar.id;label.userData.miniPillarNumberLabel=true;visualRoot.add(label);
       group.add(marker);
+      // Photo 4 realistic TiBase seated on the mini-pillar conical head (or
+      // official Singular STL if the user imported one).
+      if(showTiBases){
+        const tbHolder=new THREE.Group();
+        tbHolder.position.copy(editPose?top:seatPos);
+        tbHolder.quaternion.copy(marker.quaternion);
+        const tbStartY=footOffset+(visual.collarHeightMm||1.25);
+        const sandblastedTi=new THREE.MeshPhysicalMaterial({color:0x666e77,metalness:.72,roughness:.44,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.15,clearcoat:.06,side:THREE.DoubleSide});
+        if(singularTiBaseGeometry){
+          const customMesh=new THREE.Mesh(singularTiBaseGeometry.clone(),sandblastedTi);
+          customMesh.position.y=tbStartY;
+          tbHolder.add(customMesh);
+        }else if(visual.tibase){
+          const tbMesh=new THREE.Mesh(lathe(visual.tibase),sandblastedTi);
+          tbMesh.position.y=tbStartY;
+          tbHolder.add(tbMesh);
+          const rimGeo=new THREE.TorusGeometry(Math.max(1.5,visual.tibaseDiameterMm/2-.18),.10,12,48);
+          rimGeo.rotateX(Math.PI/2);
+          const rimMesh=new THREE.Mesh(rimGeo,brightTitanium);
+          rimMesh.position.y=tbStartY+.06;
+          tbHolder.add(rimMesh);
+        }
+        tbGroup.add(tbHolder);
+      }
     }
   }
   applyComponentLayers();
@@ -789,13 +855,64 @@ function markMiniPillarsPending(){
   // geometry.  The debounced live build below replaces it atomically.
   scheduleLiveBuild();
 }
+function uprightMiniPillarNormal(jaw,fallback=null){
+  // Compute the true occlusal plane normal of the dental arch using Newell's
+  // method across all arch points (screws + mini pillars). This is invariant
+  // to how the STL was oriented in the scanner and keeps every mini pillar
+  // strictly parallel to one another and perpendicular to the arch plane.
+  const jawPins=pins.filter(p=>p.userData.jaw===jaw);
+  const jawPillars=miniPillars.filter(p=>p.jaw===jaw&&Array.isArray(p.position));
+  const refNormal=new THREE.Vector3();
+  for(const pin of jawPins){
+    const axis=pin.userData.normalOverride
+      ?new THREE.Vector3(...pin.userData.normalOverride).normalize()
+      :new THREE.Vector3(0,1,0).applyQuaternion(pin.quaternion).normalize();
+    refNormal.add(axis);
+  }
+  if(refNormal.lengthSq()<1e-4&&fallback)refNormal.copy(fallback);
+  if(refNormal.lengthSq()<1e-4&&Array.isArray(viewBasis?.top))refNormal.fromArray(viewBasis.top);
+  if(refNormal.lengthSq()<1e-4)refNormal.set(0,1,0);
+  refNormal.normalize();
+
+  const archPts=[
+    ...jawPins.map(p=>p.position.clone()),
+    ...jawPillars.map(p=>new THREE.Vector3(...p.position))
+  ];
+  if(archPts.length>=3){
+    const centroid=new THREE.Vector3();
+    for(const pt of archPts)centroid.add(pt);
+    centroid.divideScalar(archPts.length);
+    // Order points angularly around the arch centroid in the refNormal plane
+    // so Newell's cross-product sum never cancels out.
+    const tmp=Math.abs(refNormal.x)<.9?new THREE.Vector3(1,0,0):new THREE.Vector3(0,1,0);
+    const u=new THREE.Vector3().crossVectors(refNormal,tmp).normalize();
+    const v=new THREE.Vector3().crossVectors(refNormal,u).normalize();
+    const ordered=archPts
+      .map(pt=>({pt,angle:Math.atan2(pt.clone().sub(centroid).dot(v),pt.clone().sub(centroid).dot(u))}))
+      .sort((a,b)=>a.angle-b.angle)
+      .map(item=>item.pt);
+    const planeNormal=new THREE.Vector3();
+    for(let i=0;i<ordered.length;i++){
+      const a=ordered[i].clone().sub(centroid);
+      const b=ordered[(i+1)%ordered.length].clone().sub(centroid);
+      planeNormal.add(new THREE.Vector3().crossVectors(a,b));
+    }
+    if(planeNormal.lengthSq()>1e-3){
+      planeNormal.normalize();
+      if(planeNormal.dot(refNormal)<0)planeNormal.negate();
+      return planeNormal;
+    }
+  }
+  return refNormal;
+}
 function placeMiniPillar(hit,ray){
   const jaw=hit.object.userData.jaw;
   const jawGroup=jaw==='upper'?upper:lower;
   const position=jawGroup.worldToLocal(hit.point.clone());
   const worldNormal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
   if(worldNormal.dot(ray.ray.direction)>0)worldNormal.negate();
-  const normal=worldNormal.transformDirection(jawGroup.matrixWorld.clone().invert()).normalize();
+  const surfaceNormal=worldNormal.transformDirection(jawGroup.matrixWorld.clone().invert()).normalize();
+  const normal=$('#miniPillarUprightToggle')?.checked!==false?uprightMiniPillarNormal(jaw,surfaceNormal):surfaceNormal;
   const location={position:position.toArray(),normal:normal.toArray()};
   if(tool==='miniPillarMove'&&selectedMiniPillar?.jaw!==jaw){toast('Reposicione o mini pilar na mesma arcada.');return;}
   const target=new THREE.Vector3(...location.position);
@@ -939,7 +1056,9 @@ function revealSelected(){if(!selected)return;$('#isolatePlate').checked=false;$
    else if(miniTransformTool||t==='miniPillarRotate')transform.visible=Boolean(transform.object);
    document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));
    $('#movePlate')?.classList.toggle('active',t==='plateMove');
-   $('#viewportHint').textContent={select:'Clique em um parafuso ou mini pilar para selecionar · arraste para girar em 360°',screw:'Clique na superfície para inserir um parafuso',miniPillar:'Clique na anatomia para posicionar um mini pilar · repita para adicionar outros',miniPillarMove:'Clique na nova posição do mini pilar na anatomia',miniPillarRotate:'Arraste os arcos para inclinar o mini pilar; a estrutura será recalculada depois',move:'Arraste os eixos · ajuste fino nos campos X, Y, Z',rotate:editingMiniPillar?'Arraste os arcos para inclinar o mini pilar':'Arraste os arcos para inclinar o parafuso',reposition:editingMiniPillar?'Clique ou arraste na anatomia para mover o mini pilar':'Clique ou arraste sobre a mesma arcada · Esc cancela',plateMove:'Arraste os eixos da estrutura · ajuste fino nos campos X, Y, Z'}[t];
+   $('#viewportHint').textContent={select:'Clique em um parafuso ou mini pilar para selecionar · arraste para girar em 360°',screw:'Clique na superfície para inserir um parafuso',miniPillar:'Clique na anatomia para posicionar um mini pilar · repita para adicionar outros',miniPillarMove:'Clique na nova posição do mini pilar na anatomia',miniPillarRotate:'Arraste os arcos para inclinar o mini pilar; a estrutura será recalculada depois',move:'Arraste os eixos · ajuste fino nos campos X, Y, Z',rotate:editingMiniPillar?'Arraste os arcos para inclinar o mini pilar':'Arraste os arcos para inclinar o parafuso',reposition:editingMiniPillar?'Clique ou arraste na anatomia para mover o mini pilar':'Clique ou arraste sobre a mesma arcada · Esc cancela',plateMove:'Arraste os eixos da estrutura · ajuste fino nos campos X, Y, Z',ruler:'Clique no ponto A e no ponto B para medir distância linear',diameter:'Passe o mouse sobre qualquer parte circular (estrutura, parafuso, mini pilar ou TiBase) para medir o Ø'}[t]||'';
+   if(t!=='diameter'&&typeof hideDiameterGauge==='function')hideDiameterGauge();
+   if($('#diameterToolBtn'))$('#diameterToolBtn').setAttribute('aria-pressed',String(t==='diameter'));
    syncScrewInsertDock();
  }
 const setEditingTool=setTool;
@@ -1375,6 +1494,155 @@ renderer.domElement.addEventListener('pointercancel',()=>endSurfaceDrag(true),tr
  const hit=ray.intersectObjects(pins.filter(visibleSurface),true)[0];if(hit){let p=hit.object;while(p&&!pins.includes(p))p=p.parent;selectPin(p);showInspectorTab('pins');} },true);
 function resize(){const r=viewport.getBoundingClientRect();camera.aspect=r.width/r.height;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height,false);orbit.handleResize?.();requestViewportRender();}new ResizeObserver(resize).observe(viewport);
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('#jawOpening').oninput=e=>openJaw(e.target.value);$('#openJaw').onclick=()=>openJaw(28);$('#closeJaw').onclick=()=>openJaw(0);
+const diameterGaugeGroup=new THREE.Group();
+diameterGaugeGroup.name='diameter-gauge-indicator';
+diameterGaugeGroup.visible=false;
+scene.add(diameterGaugeGroup);
+function hideDiameterGauge(){
+  for(const child of [...diameterGaugeGroup.children]){diameterGaugeGroup.remove(child);disposeObject(child);}
+  diameterGaugeGroup.visible=false;
+  const readout=$('#diameterReadout');
+  if(readout)readout.hidden=true;
+  requestViewportRender();
+}
+function showDiameterRing3D(centerArr,axisArr,radiusMm){
+  for(const child of [...diameterGaugeGroup.children]){diameterGaugeGroup.remove(child);disposeObject(child);}
+  const center=new THREE.Vector3(...centerArr);
+  const axis=new THREE.Vector3(...axisArr).normalize();
+  const r=Math.max(.25,Number(radiusMm)||1);
+  const ringPts=[];
+  const segs=64;
+  for(let i=0;i<=segs;i++){
+    const a=(2*Math.PI*i)/segs;
+    ringPts.push(new THREE.Vector3(Math.cos(a)*r,Math.sin(a)*r,0));
+  }
+  const ringGeo=new THREE.BufferGeometry().setFromPoints(ringPts);
+  const ringLine=new THREE.Line(ringGeo,new THREE.LineBasicMaterial({color:0xf37a48,depthTest:false,transparent:true,opacity:.96}));
+  ringLine.renderOrder=46;
+  const diaGeo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-r,0,0),new THREE.Vector3(r,0,0)]);
+  const diaLine=new THREE.Line(diaGeo,new THREE.LineBasicMaterial({color:0xfff3ec,depthTest:false,transparent:true,opacity:.92}));
+  diaLine.renderOrder=47;
+  const holder=new THREE.Group();
+  holder.position.copy(center);
+  holder.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),axis);
+  holder.add(ringLine,diaLine);
+  diameterGaugeGroup.add(holder);
+  diameterGaugeGroup.visible=true;
+  requestViewportRender();
+}
+function collectCoaxialStations(jawName,forSuperstructure=false){
+  const jawGroup=jawName==='lower'?lower:upper;
+  jawGroup.updateMatrixWorld(true);
+  const toWorldPoint=arr=>jawGroup.localToWorld(new THREE.Vector3(...arr)).toArray();
+  const toWorldDir=arr=>new THREE.Vector3(...arr).transformDirection(jawGroup.matrixWorld).normalize().toArray();
+  const stations=[];
+  if(forSuperstructure&&superstructureReport?.cylinders?.length){
+    for(const cyl of superstructureReport.cylinders){
+      stations.push({
+        stationType:'upperCylinder',
+        id:cyl.id,
+        origin:toWorldPoint(cyl.basePosition),
+        axis:toWorldDir(cyl.axis),
+        maxRadiusMm:3.4,
+        minAxialMm:-1,
+        maxAxialMm:(Number(cyl.heightMm)||10)+2
+      });
+    }
+    return stations;
+  }
+  const holeR=(Number($('#plateHole')?.value)||3)/2;
+  const cupInnerR=$('#miniPillarCupStandard')?.checked?2.45:2.0;
+  for(const pin of pins.filter(p=>p.userData.jaw===jawName)){
+    const wp=pin.getWorldPosition(new THREE.Vector3()).add(platePlacement);
+    const wa=new THREE.Vector3(0,1,0).applyQuaternion(pin.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    stations.push({
+      stationType:'screwSeat',
+      number:pin.userData.number,
+      origin:wp.toArray(),
+      axis:wa.toArray(),
+      holeRadiusMm:holeR,
+      maxRadiusMm:Math.max(3.6,(Number($('#washerOuter')?.value)||5)/2+1.0),
+      minAxialMm:-12,
+      maxAxialMm:8
+    });
+  }
+  for(const pillar of miniPillars.filter(p=>p.jaw===jawName)){
+    const pos=pillar.previewPosition||pillar.position;
+    const norm=pillar.previewNormal||pillar.normal;
+    if(!Array.isArray(pos)||!Array.isArray(norm))continue;
+    stations.push({
+      stationType:'miniPillarCup',
+      id:pillar.id,
+      origin:toWorldPoint(pos.map((v,i)=>v+platePlacement.getComponent(i))),
+      axis:toWorldDir(norm),
+      innerRadiusMm:cupInnerR,
+      maxRadiusMm:4.4,
+      minAxialMm:-5,
+      maxAxialMm:8
+    });
+  }
+  return stations;
+}
+function updateDiameterGaugeHover(event){
+  if(tool!=='diameter'||surfaceDrag||transform.dragging){hideDiameterGauge();return;}
+  const ray=pointerRay(event);
+  const targets=[];
+  if(plate&&visibleSurface(plate))targets.push(plate);
+  if(superstructure&&visibleSurface(superstructure))targets.push(superstructure);
+  for(const p of pins)if(visibleSurface(p))targets.push(p);
+  for(const g of Object.values(miniPillarMarkers))if(visibleSurface(g))targets.push(g);
+  for(const g of Object.values(tiBaseMarkers))if(visibleSurface(g))targets.push(g);
+  const hits=ray.intersectObjects(targets,true).filter(h=>h.object?.isMesh&&visibleSurface(h.object));
+  const hit=hits[0];
+  if(!hit){hideDiameterGauge();return;}
+  const hitPoint=hit.point.toArray();
+  const hitNormal=hit.face?.normal
+    ?hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize().toArray()
+    :null;
+  let measurement=null;
+  let obj=hit.object;
+  if(obj===plate){
+    const jawName=buildReport?.jaw||$('#plateJaw')?.value||'lower';
+    measurement=measureCoaxialFeature({hitPoint,hitNormal,kind:'structure',stations:collectCoaxialStations(jawName,false)});
+  }else if(obj===superstructure){
+    const jawName=superstructureReport?.jaw||$('#plateJaw')?.value||'lower';
+    measurement=measureCoaxialFeature({hitPoint,hitNormal,kind:'superstructure',stations:collectCoaxialStations(jawName,true)});
+  }else{
+    let root=obj;
+    while(root&&!pins.includes(root)&&!root.userData?.miniPillarId&&root.parent!==tiBaseMarkers.lower&&root.parent!==tiBaseMarkers.upper)root=root.parent;
+    if(root&&pins.includes(root)){
+      const origin=root.getWorldPosition(new THREE.Vector3()).toArray();
+      const axis=new THREE.Vector3(0,1,0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion())).normalize().toArray();
+      measurement=measureCoaxialFeature({hitPoint,hitNormal,kind:'screw',origin,axis,part:`Parafuso ${root.userData.number}`});
+    }else if(root&&root.userData?.miniPillarId){
+      const origin=root.getWorldPosition(new THREE.Vector3()).toArray();
+      const axis=new THREE.Vector3(0,1,0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion())).normalize().toArray();
+      measurement=measureCoaxialFeature({hitPoint,hitNormal,kind:'miniPillar',origin,axis,part:`Mini pilar ${root.userData.miniPillarId}`});
+    }else if(root&&(root.parent===tiBaseMarkers.lower||root.parent===tiBaseMarkers.upper)){
+      const origin=root.getWorldPosition(new THREE.Vector3()).toArray();
+      const axis=new THREE.Vector3(0,1,0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion())).normalize().toArray();
+      measurement=measureCoaxialFeature({hitPoint,hitNormal,kind:'tibase',origin,axis,part:'TiBase'});
+    }
+  }
+  if(!measurement){hideDiameterGauge();return;}
+  showDiameterRing3D(measurement.center,measurement.axis,measurement.radiusMm);
+  const readout=$('#diameterReadout');
+  if(readout){
+    $('#diameterReadoutPart').textContent=measurement.part;
+    $('#diameterReadoutValue').textContent=`Ø ${measurement.diameterMm.toFixed(2).replace('.',',')} mm`;
+    $('#diameterReadoutDetail').textContent=`${measurement.label} · Raio ${measurement.radiusMm.toFixed(2).replace('.',',')} mm`;
+    readout.hidden=false;
+    const rect=renderer.domElement.getBoundingClientRect();
+    const w=readout.offsetWidth||190,h=readout.offsetHeight||78;
+    const left=Math.min(Math.max(10,rect.width-w-10),Math.max(10,event.clientX-rect.left+16));
+    const top=Math.min(Math.max(10,rect.height-h-10),Math.max(10,event.clientY-rect.top-h-10));
+    readout.style.left=`${left}px`;
+    readout.style.top=`${top}px`;
+  }
+}
+renderer.domElement.addEventListener('pointermove',e=>{if(tool==='diameter')updateDiameterGaugeHover(e);});
+renderer.domElement.addEventListener('pointerleave',()=>{if(tool==='diameter')hideDiameterGauge();});
+if($('#diameterToolBtn'))$('#diameterToolBtn').onclick=()=>setTool(tool==='diameter'?'select':'diameter');
 rulerButton.onclick=()=>setTool(tool==='ruler'?'select':'ruler');
 rulerClear.onclick=clearRuler;
 async function deleteSelectedPin(){
@@ -1592,13 +1860,21 @@ async function deleteImportedLayer(entry){
 }
 function renderImportedLayerList(){
   const list=$('#importedLayerList'),summary=$('#layerSummary');if(!list)return;list.replaceChildren();
-  const hasStructure=Boolean(plate),hasImported=importedSTLLayers.length>0,hasThicknessMap=Boolean(gingivaThicknessOverlay),hasEntries=hasStructure||hasImported||hasThicknessMap,total=(hasStructure?1:0)+importedSTLLayers.length+(hasThicknessMap?1:0);list.hidden=!hasEntries;if(summary){summary.hidden=!hasEntries;summary.textContent=hasEntries?`${total} ${total===1?'camada':'camadas'} no planejamento · use as caixas para exibir ou ocultar.`:'';}
+  const hasStructure=Boolean(plate),hasSuper=Boolean(superstructure),hasImported=importedSTLLayers.length>0,hasThicknessMap=Boolean(gingivaThicknessOverlay),hasEntries=hasStructure||hasSuper||hasImported||hasThicknessMap,total=(hasStructure?1:0)+(hasSuper?1:0)+importedSTLLayers.length+(hasThicknessMap?1:0);list.hidden=!hasEntries;if(summary){summary.hidden=!hasEntries;summary.textContent=hasEntries?`${total} ${total===1?'camada':'camadas'} no planejamento · use as caixas para exibir ou ocultar.`:'';}
   if(!hasEntries)return;
+  const planCards=[];
   if(hasStructure){
     const jaw=buildReport?.jaw==='upper'?'superior':'inferior';
-    const card=createLayerCard({name:'Estrutura gerada',subtitle:`Arcada ${jaw} · prévia atual`,role:'structure',color:'var(--accent)',visible:plate.userData.layerVisible!==false,onVisible:checked=>{plate.userData.layerVisible=checked;plate.visible=checked;if(contactOverlay)contactOverlay.visible=checked;},opacity:plate.userData.layerOpacity??.95,onOpacity:value=>{plate.userData.layerOpacity=value;plate.material.opacity=value;plate.material.transparent=value<1;plate.material.depthWrite=value===1;plate.material.needsUpdate=true;if(contactOverlay&&contactOverlay.material){contactOverlay.material.opacity=.34*value;contactOverlay.material.needsUpdate=true;}},structure:true});
-    appendLayerGroup(list,'Planejamento','1 camada',[card]);
+    planCards.push(createLayerCard({name:'Estrutura inferior',subtitle:`Arcada ${jaw} · base adaptada`,role:'structure',color:'var(--accent)',visible:plate.userData.layerVisible!==false,onVisible:checked=>{plate.userData.layerVisible=checked;plate.visible=checked;if(contactOverlay)contactOverlay.visible=checked;},opacity:plate.userData.layerOpacity??.95,onOpacity:value=>{plate.userData.layerOpacity=value;plate.material.opacity=value;plate.material.transparent=value<1;plate.material.depthWrite=value===1;plate.material.needsUpdate=true;if(contactOverlay&&contactOverlay.material){contactOverlay.material.opacity=.78*value;contactOverlay.material.needsUpdate=true;}},structure:true}));
   }
+  if(hasSuper){
+    const modelMeta=SUPERSTRUCTURE_BAR_MODELS.find(m=>m.id===superstructureReport?.style);
+    planCards.push(createLayerCard({name:`Barra superior · ${modelMeta?.shortLabel||'Protocolo'}`,subtitle:`${superstructureReport?.cylinders?.length||0} cilindros nivelados · TiBase`,role:'superstructure',color:'#9cb8d9',visible:superstructure.userData.layerVisible!==false,onVisible:checked=>{superstructure.userData.layerVisible=checked;superstructure.visible=checked;requestViewportRender();},opacity:superstructure.userData.layerOpacity??.96,onOpacity:value=>{superstructure.userData.layerOpacity=value;superstructure.material.opacity=value;superstructure.material.transparent=value<1;superstructure.material.depthWrite=value===1;superstructure.material.needsUpdate=true;requestViewportRender();},onDelete:()=>{removeSuperstructure();toast('Barra superior removida da cena.');},structure:true}));
+  }
+  if(generatedProsthesisGroup){
+    planCards.push(createLayerCard({name:'Prótese de prova (ExoArc)',subtitle:'Arcada dentária alinhada à estrutura',role:'prosthesis',color:'#f0e6cf',visible:generatedProsthesisGroup.visible,onVisible:checked=>{generatedProsthesisGroup.visible=checked;requestViewportRender();},opacity:generatedProsthesisGroup.userData.layerOpacity??.64,onOpacity:value=>{generatedProsthesisGroup.userData.layerOpacity=value;generatedProsthesisGroup.traverse(o=>{if(o.isMesh&&o.material){o.material.opacity=value;o.material.transparent=value<1;o.material.depthWrite=value===1;o.material.needsUpdate=true;}});requestViewportRender();},onDelete:()=>{clearProsthesisFitTest();toast('Prótese de prova removida.');},structure:true}));
+  }
+  if(planCards.length)appendLayerGroup(list,'Planejamento',`${planCards.length} ${planCards.length===1?'camada':'camadas'}`,planCards);
   if(hasThicknessMap){
     const mapCard=createLayerCard({name:'Mapa de espessura da gengiva',subtitle:'Análise · cores relativas em milímetros',role:'thickness-map',color:'#42c879',visible:gingivaThicknessOverlay.visible,onVisible:checked=>{gingivaThicknessMapActive=checked;gingivaThicknessOverlay.visible=checked;if(gingivaThicknessMapData?.mesh)gingivaThicknessMapData.mesh.visible=checked?false:gingivaThicknessMapData.originalVisible;if($('#gingivaThicknessFooterToggle')){$('#gingivaThicknessFooterToggle').setAttribute('aria-pressed',String(checked));$('#gingivaThicknessFooterToggle').textContent=checked?'Ocultar espessura':'Mapa de espessura';}if($('#gingivaThicknessLegend'))$('#gingivaThicknessLegend').hidden=!checked;layers();},opacity:gingivaThicknessOverlay.material.opacity??.98,onOpacity:value=>{gingivaThicknessOverlay.material.opacity=value;gingivaThicknessOverlay.material.transparent=value<1;gingivaThicknessOverlay.material.needsUpdate=true;requestViewportRender();},structure:true});
     appendLayerGroup(list,'Análise','1 camada',[mapCard]);
@@ -1638,59 +1914,171 @@ $('#importLayersBtn').onclick=()=>$('#layerFilesInput').click();$('#layerFilesIn
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){endSurfaceDrag(true);setTool('select');selectPin(null);}const key=e.key.toLowerCase(),shortcut=e.ctrlKey||e.metaKey;if(shortcut&&(key==='z'||key==='y')){if(e.target instanceof Element&&e.target.closest('input,textarea,select,[contenteditable="true"]'))return;e.preventDefault();restoreHistory(key==='y'||e.shiftKey?1:-1);}});
 // Structure controls: the ordered pins define the route; geometry runs in a worker.
 const panel=document.createElement('section');panel.className='structure-panel';
-panel.innerHTML=`<div class="inspector-section-head"><h2>Estrutura</h2><p>Ajuste a peça e confira o resultado no modelo.</p></div>
-<div class="structure-start"><label for="plateJaw">Arcada da estrutura</label><select id="plateJaw"><option value="lower">Inferior</option><option value="upper">Superior</option></select><button id="samplePlate" class="text-button">Usar exemplo com 9 pinos</button></div>
-<div class="section-rule"></div>
-<div class="dimension-intro"><div><h3>Tamanho da estrutura</h3><p>Medidas iniciais: 4,0 mm × 1,5 mm. Com uma prévia existente, a malha atualiza automaticamente.</p></div><div class="profile-preview" aria-hidden="true"><span class="profile-bar" id="profileBar"></span><span class="profile-caption">perfil</span></div></div>
-<div class="dimension-duo"><div class="dimension-control"><div class="dimension-top"><label for="plateWidth">Largura da barra</label><div class="dimension-value"><input id="plateWidth" type="number" min="2" max="12" step=".1" value="4"><span>mm</span></div></div><input id="plateWidthRange" aria-label="Ajustar largura da barra" type="range" min="2" max="12" step=".1" value="4"><div class="range-ends"><span>2 mm</span><span>12 mm</span></div></div>
-<div class="dimension-control"><div class="dimension-top"><label for="plateThickness">Espessura</label><div class="dimension-value"><input id="plateThickness" type="number" min=".5" max="6" step=".1" value="1.5"><span>mm</span></div></div><input id="plateThicknessRange" aria-label="Ajustar espessura" type="range" min=".5" max="6" step=".1" value="1.5"><div class="range-ends"><span>0,5 mm</span><span>6 mm</span></div></div></div>
-<div id="sizeHint" class="size-hint" role="status">As medidas são aplicadas automaticamente quando existe uma prévia.</div>
-<div class="section-rule"></div>
-<div class="inspector-section-head compact"><h3>Curvas da estrutura</h3><p>Ajuste o contorno entre dois pinos. A curva muda de lado sem deslocar os furos.</p></div>
-<div class="dimension-control curve-control">
-  <button type="button" id="pickCurvePoint" class="secondary-button full-button" aria-pressed="false">Selecionar dois pontos na estrutura 3D</button>
-  <p class="help">Clique em dois pontos da barra entre os mesmos pinos; as marcas delimitam o trecho aproximado do ajuste.</p>
-  <label for="curveSpan">Trecho</label><select id="curveSpan" disabled><option>Adicione dois pinos na mesma arcada</option></select>
-  <div class="curve-value"><label for="curveBend">Curvatura lateral</label><output id="curveValue" for="curveBend">Automática</output></div>
-  <input id="curveBend" type="range" min="-3" max="3" step=".1" value="0" disabled>
-  <div class="range-ends"><span>−3 mm</span><span>Automática</span><span>+3 mm</span></div>
-  <div class="pair-fields"><label>Deslocamento lateral <span class="input-with-unit"><input id="curveNumber" type="number" min="-3" max="3" step=".1" value="0" disabled><em>mm</em></span></label><label>Deslocamento vertical <span class="input-with-unit"><input id="curveVertical" type="number" min="-3" max="3" step=".1" value="0" disabled><em>mm</em></span></label></div>
-  <p class="help">O ajuste vertical segue a direção local dos pinos; revise a folga após cada mudança.</p>
-  <button type="button" id="resetCurve" class="text-button" disabled>Voltar à curva automática</button>
+panel.innerHTML=`<div class="inspector-section-head compact"><h2>Estrutura</h2></div>
+<div class="visual-section-card">
+  <div class="structure-start"><label for="plateJaw">Arcada</label><select id="plateJaw"><option value="lower">Inferior</option><option value="upper">Superior</option></select><button id="samplePlate" class="text-button" title="Carregar exemplo com 9 pinos">Exemplo (9 pinos)</button></div>
 </div>
 <div class="section-rule"></div>
-<div class="inspector-section-head compact"><h3>Encaixe e furos</h3><p>Ajustes adicionais da estrutura.</p></div>
-<div class="triple-fields secondary-measures"><label>Diâmetro do furo <input id="plateHole" type="number" min="1" max="8" step=".1" value="3"><small>mm</small></label><label>Afastamento da gengiva <input id="plateOffset" type="number" min="0" max="2" step=".01" value="0"><small>mm · opcional</small></label><label>Altura do apoio <input id="supportHeight" type="number" min="0" max="12" step=".1" value="4"><small>mm</small></label></div>
-<div class="pair-fields washer-fields"><label>Ø externo da arruela <span class="input-with-unit"><input id="washerOuter" type="number" min="3.4" max="12" step=".1" value="5"><em>mm</em></span></label><label>Altura da arruela <span class="input-with-unit"><input id="washerHeight" type="number" min=".2" max="4" step=".1" value=".8"><em>mm</em></span></label></div>
-<p class="help">A arruela de 5 mm é criada concentricamente em cada furo, com chanfro cônico automático para apoiar a cabeça do parafuso. Com STL importado, a estrutura projeta o percurso na superfície.</p>
+<div class="visual-section-card">
+  <div class="dimension-intro"><div><h3>Perfil da barra inferior</h3></div><div class="profile-preview" aria-hidden="true"><span class="profile-bar" id="profileBar"></span><span class="profile-caption">seção</span></div></div>
+  <div class="dimension-duo"><div class="dimension-control"><div class="dimension-top"><label for="plateWidth">↔ Largura</label><div class="dimension-value"><input id="plateWidth" type="number" min="2" max="12" step=".1" value="4"><span>mm</span></div></div><input id="plateWidthRange" aria-label="Ajustar largura da barra" type="range" min="2" max="12" step=".1" value="4"><div class="range-ends"><span>2</span><span>12 mm</span></div></div>
+  <div class="dimension-control"><div class="dimension-top"><label for="plateThickness">↕ Espessura</label><div class="dimension-value"><input id="plateThickness" type="number" min=".5" max="6" step=".1" value="1.5"><span>mm</span></div></div><input id="plateThicknessRange" aria-label="Ajustar espessura" type="range" min=".5" max="6" step=".1" value="1.5"><div class="range-ends"><span>0,5</span><span>6 mm</span></div></div></div>
+  <div id="sizeHint" class="size-hint" role="status">Atualização automática ativa.</div>
+</div>
 <div class="section-rule compact-rule"></div>
-<div class="inspector-section-head compact"><h3>Apoio cilíndrico ao osso</h3><p>Base radial acompanha a topografia local do STL ósseo quando disponível.</p></div>
-<label class="simple-toggle"><input id="boneSupportEnabled" type="checkbox" checked><span>Gerar apoio sob cada parafuso</span></label>
-<label class="field-row">Folga da superfície <span class="input-with-unit"><input id="boneSupportClearance" type="number" min="0" max=".5" step=".01" value=".10"><em>mm</em></span></label>
-<p class="help">O apoio usa o diâmetro do parafuso, amostra a base em vários pontos ao redor do eixo e deixa a folga informada. Com um STL marcado como Osso, ele é usado automaticamente; sem ele, usa a superfície ativa.</p>
-<p class="clinical-note">A superfície ativa pode ser gengiva ou outro STL de referência. Para apoio ósseo, importe/segmente o STL do osso e confira o corte 2D; esta medida nominal não substitui validação clínica, fabricação ou conferência profissional.</p>
-<p id="pointCount" class="point-count">Pontos na arcada inferior: 0 (mínimo 2)</p>
-<div class="section-rule"></div>
-<div class="structure-placement"><div class="inspector-section-head compact"><h3>Posição da estrutura</h3><p>Mova pelos eixos ou use os botões táteis de 0,1 mm.</p></div><button id="movePlate" class="secondary-button full-button" disabled>Mover no modelo 3D</button>
-<div class="nudge-grid">
-  <div class="nudge-axis"><span>X</span><div class="nudge-row"><button type="button" class="nudge-btn" data-nudge-plate="x:-0.1" aria-label="Mover estrutura X -0,1 mm" disabled>−</button><input id="plateX" data-plate-axis="x" type="number" step=".1" value="0" aria-label="Estrutura X mm" disabled><button type="button" class="nudge-btn" data-nudge-plate="x:0.1" aria-label="Mover estrutura X +0,1 mm" disabled>+</button></div></div>
-  <div class="nudge-axis"><span>Y</span><div class="nudge-row"><button type="button" class="nudge-btn" data-nudge-plate="y:-0.1" aria-label="Mover estrutura Y -0,1 mm" disabled>−</button><input id="plateY" data-plate-axis="y" type="number" step=".1" value="0" aria-label="Estrutura Y mm" disabled><button type="button" class="nudge-btn" data-nudge-plate="y:0.1" aria-label="Mover estrutura Y +0,1 mm" disabled>+</button></div></div>
-  <div class="nudge-axis"><span>Z</span><div class="nudge-row"><button type="button" class="nudge-btn" data-nudge-plate="z:-0.1" aria-label="Mover estrutura Z -0,1 mm" disabled>−</button><input id="plateZ" data-plate-axis="z" type="number" step=".1" value="0" aria-label="Estrutura Z mm" disabled><button type="button" class="nudge-btn" data-nudge-plate="z:0.1" aria-label="Mover estrutura Z +0,1 mm" disabled>+</button></div></div>
+<div class="superstructure-card">
+  <div class="visual-section-title">
+    <h3>Barra superior · Superestrutura</h3>
+    <span class="visual-pill-tag">Mini pilares</span>
+  </div>
+  <div class="bar-model-grid" id="barModelGrid" role="radiogroup" aria-label="Modelo da barra superior">
+    <button type="button" class="bar-model-card active" data-bar-model="square" aria-pressed="true">
+      <svg viewBox="0 0 88 24" aria-hidden="true"><rect x="4" y="7" width="80" height="10" rx="2.5" fill="currentColor" opacity=".88"/></svg>
+      <strong>Quadrada lisa</strong>
+      <span>3,5 × 3,5 mm</span>
+    </button>
+    <button type="button" class="bar-model-card" data-bar-model="serrated" aria-pressed="false">
+      <svg viewBox="0 0 88 24" aria-hidden="true"><path d="M4 17V10h6V6h6v4h6V6h6v4h6V6h6v4h6V6h6v4h6V6h6v4h6V6h6v4h8v7Z" fill="currentColor" opacity=".88"/></svg>
+      <strong>Serrilhada</strong>
+      <span>Retenção serrote</span>
+    </button>
+    <button type="button" class="bar-model-card" data-bar-model="ringed" aria-pressed="false">
+      <svg viewBox="0 0 88 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6"><circle cx="13" cy="12" r="5.5"/><circle cx="26" cy="12" r="5.5"/><circle cx="39" cy="12" r="5.5"/><circle cx="52" cy="12" r="5.5"/><circle cx="65" cy="12" r="5.5"/><circle cx="77" cy="12" r="5.5"/></g></svg>
+      <strong>Anelada</strong>
+      <span>Anéis vazados</span>
+    </button>
+    <button type="button" class="bar-model-card" data-bar-model="hexagonal" aria-pressed="false">
+      <svg viewBox="0 0 88 24" aria-hidden="true"><path d="M4 10h80v4H4Z" fill="currentColor" opacity=".55"/><g fill="currentColor"><polygon points="15,6 20,9 20,15 15,18 10,15 10,9"/><polygon points="31,6 36,9 36,15 31,18 26,15 26,9"/><polygon points="47,6 52,9 52,15 47,18 42,15 42,9"/><polygon points="63,6 68,9 68,15 63,18 58,15 58,9"/><polygon points="78,6 83,9 83,15 78,18 73,15 73,9"/></g></svg>
+      <strong>Sextavada</strong>
+      <span>Elos hexagonais</span>
+    </button>
+  </div>
+  <div class="pair-fields">
+    <label>↕ Plano <span class="input-with-unit"><input id="superPlaneHeight" type="number" min="3" max="12" step=".5" value="5.5"><em>mm</em></span></label>
+    <label>↔ Largura <span class="input-with-unit"><input id="superBarWidth" type="number" min="2.4" max="5.5" step=".1" value="3.5"><em>mm</em></span></label>
+  </div>
+  <label class="simple-toggle"><input id="superTiBaseRecess" type="checkbox" checked><span>Alojamento TiBase + canal do parafuso</span></label>
+  <div class="superstructure-actions">
+    <button type="button" id="buildSuperstructure" class="review-button">Gerar barra superior</button>
+    <button type="button" id="exportSuperstructure" class="secondary-button" disabled>↓ STL superior</button>
+  </div>
+  <div class="superstructure-secondary-actions">
+    <label class="ghost-button singular-upload-btn"><input id="singularTiBaseInput" type="file" accept=".stl" hidden><span>↑ STL Singular (TiBase)</span></label>
+    <button type="button" id="removeSuperstructureBtn" class="text-button" hidden>✕ Remover</button>
+  </div>
+  <p id="superstructureStatus" class="help" role="status">Selecione o modelo e gere sobre 2+ mini pilares.</p>
 </div>
-<button id="resetPlatePosition" class="text-button" disabled>Zerar deslocamento</button></div>
+<div class="section-rule compact-rule"></div>
+<div class="prosthesis-fit-card">
+  <div class="visual-section-title">
+    <h3>Teste de encaixe · Prótese</h3>
+    <span id="prosthesisFitBadge" class="prosthesis-fit-badge">Pronto</span>
+  </div>
+  <div class="superstructure-actions">
+    <button type="button" id="runProsthesisFitBtn" class="review-button">Testar prótese no 3D</button>
+    <button type="button" id="clearProsthesisFitBtn" class="secondary-button" disabled>Limpar teste</button>
+  </div>
+  <div id="prosthesisFitMetrics" class="prosthesis-fit-metrics" hidden>
+    <div class="prosthesis-fit-metric"><span>Canais OK</span><strong id="pfMetricChannels">—</strong></div>
+    <div class="prosthesis-fit-metric"><span>Parede mín.</span><strong id="pfMetricWall">—</strong></div>
+    <div class="prosthesis-fit-metric"><span>Invasão</span><strong id="pfMetricOut">—</strong></div>
+  </div>
+  <div id="prosthesisFitIssues" class="prosthesis-fit-issues" aria-live="polite"></div>
+  <div class="exploded-view-control">
+    <label for="explodedViewRange"><span>↕ Vista explodida (inspeção)</span><output id="explodedViewValue">0 mm</output></label>
+    <input id="explodedViewRange" type="range" min="0" max="16" step="0.5" value="0" aria-label="Afastar camadas na vista explodida">
+  </div>
+  <p id="prosthesisFitStatus" class="help" role="status">Ativa a camada Prótese (PROTESE.stl) no lugar exato da arcada e verifica canais dos parafusos, parede mínima e invasões.</p>
+</div>
 <div class="section-rule"></div>
-<div class="inspector-section-head compact"><h3>Revisão e Protocolo</h3><p>Confira mapa de distância, corte 2D e baixe a ficha.</p></div>
-<div id="buildGuidance" class="help" role="status" aria-live="polite">A prévia aparece após posicionar pelo menos dois pinos na mesma arcada.</div>
-<p id="plateStatus" class="geometry-status" role="status">Nenhuma estrutura gerada.</p>
-<p id="surfaceFitStatus" class="geometry-status" role="status">A verificação do encaixe no STL aparece após gerar a prévia.</p>
-<p id="meshQualityStatus" class="geometry-status" role="status">A qualidade digital da malha aparece após gerar a prévia.</p>
-<p id="gingivaThicknessStatus" class="geometry-status" role="status">Espessura da gengiva: carregue a gengiva e uma superfície interna do DICOM/SEG ou um STL ósseo alinhado.</p>
-<div class="view-grid review-tools"><button id="exportProtocol" disabled>Ficha cirúrgica</button><button id="exportReport" disabled>Relatório JSON</button><button id="exportReviewPackage" disabled>Pacote de revisão</button></div>
-<button id="cancelBuild" class="ghost-button full-button" style="margin-bottom:10px" disabled>Cancelar cálculo</button>
-<label class="simple-toggle"><input id="distanceMapToggle" type="checkbox" checked><span>Mapa de contato: vermelho = interseção · âmbar = folga abaixo de 0,12 mm</span></label>
-<label class="simple-toggle"><input id="isolatePlate" type="checkbox"><span>Ver somente a estrutura</span></label>
-<details class="advanced-settings"><summary>Resolução da curva</summary><label class="field-row">Discretização (alvo) <select id="meshTolerance"><option value="0.05">0,05 mm</option><option value="0.02" selected>0,02 mm</option><option value="0.01">0,01 mm</option><option value="0.005">0,005 mm</option></select></label><p class="help">É um alvo de amostragem, não a tolerância final da impressão.</p></details>
-<p class="clinical-note">O mapa de cores é uma estimativa por pontos e pode não mostrar uma interseção detectada em outra parte da malha. A checagem não constitui validação clínica ou de fabricação.</p>`;
+<div class="inspector-section-head compact"><h3>Curvas da estrutura</h3></div>
+<div class="visual-section-card curve-control">
+  <button type="button" id="pickCurvePoint" class="visual-action-hero" aria-pressed="false" title="Clique em dois pontos da barra entre os mesmos pinos para delimitar o trecho.">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="17" r="2.5" fill="currentColor"/><circle cx="19" cy="7" r="2.5" fill="currentColor"/><path d="M7 15.5c3-5.5 7-5.5 10-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span><strong>Marcar 2 pontos no 3D</strong><small>Delimitar trecho da barra</small></span>
+  </button>
+  <label class="field-row"><span>Trecho</span><select id="curveSpan" disabled><option>Adicione dois pinos</option></select></label>
+  <div class="curve-value"><label for="curveBend">↔ Desvio lateral</label><output id="curveValue" for="curveBend">Automática</output></div>
+  <input id="curveBend" type="range" min="-3" max="3" step=".1" value="0" disabled>
+  <div class="range-ends"><span>−3 mm</span><span>0</span><span>+3 mm</span></div>
+  <div class="pair-fields"><label>↔ Lateral <span class="input-with-unit"><input id="curveNumber" type="number" min="-3" max="3" step=".1" value="0" disabled><em>mm</em></span></label><label>↕ Vertical <span class="input-with-unit"><input id="curveVertical" type="number" min="-3" max="3" step=".1" value="0" disabled><em>mm</em></span></label></div>
+  <button type="button" id="resetCurve" class="secondary-button full-button" disabled>↺ Voltar à curva automática</button>
+</div>
+<div class="section-rule"></div>
+<div class="inspector-section-head compact"><h3>Encaixe e furos</h3></div>
+<div class="visual-section-card">
+  <div class="visual-section-title"><h3>Furos &amp; Arruelas</h3><span class="visual-pill-tag">Concêntrico</span></div>
+  <div class="triple-fields secondary-measures"><label>Ø Furo <input id="plateHole" type="number" min="1" max="8" step=".1" value="3"><small>mm</small></label><label>↕ Gengiva <input id="plateOffset" type="number" min="0" max="2" step=".01" value="0"><small>mm</small></label><label>↕ Apoio <input id="supportHeight" type="number" min="0" max="12" step=".1" value="4"><small>mm</small></label></div>
+  <div class="pair-fields washer-fields"><label>Ø Arruela <span class="input-with-unit"><input id="washerOuter" type="number" min="3.4" max="12" step=".1" value="5"><em>mm</em></span></label><label>↕ Alt. arruela <span class="input-with-unit"><input id="washerHeight" type="number" min=".2" max="4" step=".1" value=".8"><em>mm</em></span></label></div>
+</div>
+<div class="section-rule compact-rule"></div>
+<div class="visual-section-card">
+  <div class="visual-section-title"><h3>Apoio cilíndrico ao osso</h3><span class="visual-pill-tag">Manga óssea</span></div>
+  <label class="visual-toggle-tile visual-toggle-wide" title="Amostra a topografia local do STL ósseo ao redor de cada parafuso.">
+    <input id="boneSupportEnabled" type="checkbox" checked>
+    <span class="tile-body tile-body-row">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="4" width="10" height="14" rx="2" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.5"/><path d="M5 19c2.5-1.5 4.5-1.5 7 0s4.5 1.5 7 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span><strong>Gerar manga sob cada parafuso</strong><small>Acompanha a cortical óssea</small></span>
+    </span>
+  </label>
+  <label class="field-row"><span>↕ Folga óssea</span><span class="input-with-unit"><input id="boneSupportClearance" type="number" min="0" max=".5" step=".01" value=".10"><em>mm</em></span></label>
+  <p id="pointCount" class="point-count">Pontos na arcada inferior: 0 (mínimo 2)</p>
+  <details class="advanced-settings"><summary>Nota técnica do apoio ósseo</summary><p class="clinical-note">Com STL marcado como Osso, o apoio usa a cortical automaticamente; sem ele, usa a superfície ativa. Confira sempre no corte 2D.</p></details>
+</div>
+<div class="section-rule"></div>
+<div class="structure-placement visual-section-card">
+  <div class="visual-section-title"><h3>Posição da estrutura</h3><span class="visual-pill-tag">0,1 mm</span></div>
+  <button id="movePlate" class="visual-action-hero" disabled>
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v16M4 12h16M12 4l-2.5 3M12 4l2.5 3M12 20l-2.5-3M12 20l2.5-3M4 12l3-2.5M4 12l3 2.5M20 12l-3-2.5M20 12l-3 2.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span><strong>Mover no modelo 3D</strong><small>Arraste pelos eixos na cena</small></span>
+  </button>
+  <div class="nudge-grid">
+    <div class="nudge-axis axis-x"><span>X</span><div class="nudge-row"><button type="button" class="nudge-btn" data-nudge-plate="x:-0.1" aria-label="Mover estrutura X -0,1 mm" disabled>−</button><input id="plateX" data-plate-axis="x" type="number" step=".1" value="0" aria-label="Estrutura X mm" disabled><button type="button" class="nudge-btn" data-nudge-plate="x:0.1" aria-label="Mover estrutura X +0,1 mm" disabled>+</button></div></div>
+    <div class="nudge-axis axis-y"><span>Y</span><div class="nudge-row"><button type="button" class="nudge-btn" data-nudge-plate="y:-0.1" aria-label="Mover estrutura Y -0,1 mm" disabled>−</button><input id="plateY" data-plate-axis="y" type="number" step=".1" value="0" aria-label="Estrutura Y mm" disabled><button type="button" class="nudge-btn" data-nudge-plate="y:0.1" aria-label="Mover estrutura Y +0,1 mm" disabled>+</button></div></div>
+    <div class="nudge-axis axis-z"><span>Z</span><div class="nudge-row"><button type="button" class="nudge-btn" data-nudge-plate="z:-0.1" aria-label="Mover estrutura Z -0,1 mm" disabled>−</button><input id="plateZ" data-plate-axis="z" type="number" step=".1" value="0" aria-label="Estrutura Z mm" disabled><button type="button" class="nudge-btn" data-nudge-plate="z:0.1" aria-label="Mover estrutura Z +0,1 mm" disabled>+</button></div></div>
+  </div>
+  <button id="resetPlatePosition" class="secondary-button full-button" disabled>↺ Zerar deslocamento</button>
+</div>
+<div class="section-rule"></div>
+<div class="inspector-section-head compact"><h3>Revisão e Protocolo</h3></div>
+<div class="visual-section-card">
+  <div id="buildGuidance" class="help" role="status" aria-live="polite">A prévia aparece após posicionar pelo menos dois pinos na mesma arcada.</div>
+  <div class="visual-toggle-grid">
+    <label class="visual-toggle-tile" title="Destaca em vermelho invasões maiores que 0,05 mm">
+      <input id="distanceMapToggle" type="checkbox" checked>
+      <span class="tile-body">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg>
+        <strong>Mapa contato</strong>
+        <small>Invasão &gt; 0,05 mm</small>
+      </span>
+    </label>
+    <label class="visual-toggle-tile" title="Oculta a anatomia e exibe somente a estrutura 3D">
+      <input id="isolatePlate" type="checkbox">
+      <span class="tile-body">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 15c2.5-5 5.5-7 8-7s5.5 2 8 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="8" r="2" fill="currentColor"/></svg>
+        <strong>Só estrutura</strong>
+        <small>Isolar peça 3D</small>
+      </span>
+    </label>
+  </div>
+  <div class="visual-export-grid review-tools">
+    <button id="exportProtocol" type="button" class="visual-export-btn" disabled><strong>Ficha</strong><small>Protocolo</small></button>
+    <button id="exportReport" type="button" class="visual-export-btn" disabled><strong>JSON</strong><small>Relatório</small></button>
+    <button id="exportReviewPackage" type="button" class="visual-export-btn" disabled><strong>Pacote</strong><small>Revisão</small></button>
+  </div>
+  <button id="cancelBuild" class="ghost-button full-button" disabled>✕ Cancelar cálculo</button>
+  <details class="advanced-settings" open>
+    <summary>Diagnósticos da malha</summary>
+    <p id="plateStatus" class="geometry-status" role="status">Nenhuma estrutura gerada.</p>
+    <p id="surfaceFitStatus" class="geometry-status" role="status">Verificação STL pendente.</p>
+    <p id="meshQualityStatus" class="geometry-status" role="status">Qualidade da malha pendente.</p>
+    <p id="gingivaThicknessStatus" class="geometry-status" role="status">Espessura da gengiva pendente.</p>
+  </details>
+  <details class="advanced-settings">
+    <summary>Resolução da malha</summary>
+    <label class="field-row">Discretização <select id="meshTolerance"><option value="0.05">0,05 mm</option><option value="0.02" selected>0,02 mm</option><option value="0.01">0,01 mm</option><option value="0.005">0,005 mm</option></select></label>
+  </details>
+</div>`;
 $('#structureView').append(panel);
 // Group controls without moving or recreating inputs: listeners and values stay intact.
 {
@@ -1775,7 +2163,7 @@ for(const btn of document.querySelectorAll('[data-nudge-plate]')){btn.onclick=()
 for(const input of document.querySelectorAll('[data-plate-axis]')){input.oninput=()=>{const value=Number(input.value);if(!plate||input.value===''||!Number.isFinite(value)||Math.abs(value)>=10000)return;platePlacement[input.dataset.plateAxis]=value;setPlateTranslation();markPlacementDirty();};input.onchange=()=>{input.oninput();validatePlatePlacement();};input.onblur=syncPlateControls;}
 $('#moveStep').onchange=e=>{const step=Number(e.target.value);transform.setTranslationSnap(step||null);document.querySelectorAll('[data-coordinate],[data-plate-axis]').forEach(el=>el.step=step||'any');};$('#moveStep').dispatchEvent(new Event('change'));
 transform.setRotationSnap(THREE.MathUtils.degToRad(.1));
-const plateWorkerUrl='./plate-worker.js?v=52';
+const plateWorkerUrl='./plate-worker.js?v=62';
 let buildStartedAt=0,lastBuildDurationMs=6000,buildProgressPercent=0,buildProgressStageText='',buildProgressInterval=0;
 function formatEtaText(elapsedMs,percent){
   if(percent>=99)return 'Finalizando…';
@@ -1833,7 +2221,12 @@ function finishBuildProgress(succeeded){
 }
 let worker=new Worker(plateWorkerUrl,{type:'module'}),buildTimer,liveBuildTimer=0,liveBuildRequested=false,liveBuildDirty=false;
 const inputIds=['plateWidth','plateThickness','plateHole','plateOffset','supportHeight','washerOuter','washerHeight','boneSupportEnabled','boneSupportClearance','meshTolerance','plateJaw'];
-function structureInput(){const jaw=$('#plateJaw').value,reference=surfaceReferenceByJaw[jaw],boneSurface=boneSurfaceReferenceByJaw[jaw];return {points:pins.filter(p=>p.userData.jaw===jaw).map(p=>{const position=p.position.toArray(),override=p.userData.normalOverride,raw=override||new THREE.Vector3(0,1,0).applyQuaternion(p.quaternion).toArray(),normal=override?new THREE.Vector3(...override).normalize().toArray():surfaceAlignedPinNormal(position,raw,reference);return {position,normal,role:p.userData.role||'fixation',number:p.userData.number,label:`Parafuso ${p.userData.number}`,diameter:Number.isFinite(Number(p.userData.diameter))?Number(p.userData.diameter):undefined,length:Number.isFinite(Number(p.userData.length))?Number(p.userData.length):undefined,prostheticConnector:p.userData.prostheticConnector?{...p.userData.prostheticConnector}:null};}),miniPillars:miniPillars.filter(p=>p.jaw===jaw).map(({id,t,position,normal,height,baseDiameter,topDiameter})=>({id,t,position,normal,height,baseDiameter,topDiameter})),width:Number($('#plateWidth').value),thickness:Number($('#plateThickness').value),hole:Number($('#plateHole').value),offset:Number($('#plateOffset').value),supportHeight:Number($('#supportHeight').value),washerOuter:Number($('#washerOuter').value),washerHeight:Number($('#washerHeight').value),boneSupport:{...DEFAULT_BONE_SUPPORT,enabled:$('#boneSupportEnabled')?.checked!==false,clearanceMm:Number($('#boneSupportClearance')?.value??DEFAULT_BONE_SUPPORT.clearanceMm)},tolerance:Number($('#meshTolerance').value),localReliefMm,surface:reference,boneSurface,surfaceFit:reference?{enabled:true,source:'STL reference surface'}:null};}
+function structureInput(){const jaw=$('#plateJaw').value,reference=surfaceReferenceByJaw[jaw],boneSurface=boneSurfaceReferenceByJaw[jaw];return {points:pins.filter(p=>p.userData.jaw===jaw).map(p=>{const position=p.position.toArray(),override=p.userData.normalOverride,raw=override||new THREE.Vector3(0,1,0).applyQuaternion(p.quaternion).toArray(),normal=override?new THREE.Vector3(...override).normalize().toArray():surfaceAlignedPinNormal(position,raw,reference);return {position,normal,role:p.userData.role||'fixation',number:p.userData.number,label:`Parafuso ${p.userData.number}`,diameter:Number.isFinite(Number(p.userData.diameter))?Number(p.userData.diameter):undefined,length:Number.isFinite(Number(p.userData.length))?Number(p.userData.length):undefined,prostheticConnector:p.userData.prostheticConnector?{...p.userData.prostheticConnector}:null};}),miniPillars:miniPillars.filter(p=>p.jaw===jaw).map(({id,t,position,normal,height,baseDiameter,topDiameter,liftMm})=>{
+  const upright=$('#miniPillarUprightToggle')?.checked!==false;
+  const cupHeightMm=THREE.MathUtils.clamp(Number($('#miniPillarCupHeight')?.value)||1.5,.6,4.5);
+  const occlusalAxis=upright?uprightMiniPillarNormal(jaw,Array.isArray(normal)?new THREE.Vector3(...normal):null).toArray():normal;
+  return {id,t,position,normal:occlusalAxis,height,baseDiameter,topDiameter,liftMm:Number(liftMm)||0,cupHeightMm,cupAxis:occlusalAxis,...($('#miniPillarCupStandard')?.checked?{cupInnerDiameterMm:4.9,cupWallThicknessMm:.65}:{})};
+}),width:Number($('#plateWidth').value),thickness:Number($('#plateThickness').value),hole:Number($('#plateHole').value),offset:Number($('#plateOffset').value),supportHeight:Number($('#supportHeight').value),washerOuter:Number($('#washerOuter').value),washerHeight:Number($('#washerHeight').value),boneSupport:{...DEFAULT_BONE_SUPPORT,enabled:$('#boneSupportEnabled')?.checked!==false,clearanceMm:Number($('#boneSupportClearance')?.value??DEFAULT_BONE_SUPPORT.clearanceMm)},tolerance:Number($('#meshTolerance').value),localReliefMm,surface:reference,boneSurface,surfaceFit:reference?{enabled:true,source:'STL reference surface'}:null};}
 const structureInputBoneGuard=structureInput;
 structureInput=function(){const input=structureInputBoneGuard();if(!importedSTLLayers.some(entry=>entry.role==='bone'&&surfaces.includes(entry.mesh)))input.boneSurface=null;return input;};
 function structureParameters(){const {surface,boneSurface,...parameters}=structureInput();return parameters;}
@@ -1946,6 +2339,16 @@ function executeContactRemediation(action){
       syncCurveControls();
       toast(`Curva ${span.a.userData.number} → ${span.b.userData.number} desviada para ${next>=0?'+':''}${next.toFixed(1).replace('.',',')} mm.`);
     }
+    return;
+  }
+  if(action.type==='miniPillarLift'){
+    const pillar=miniPillars.find(item=>item.id===action.pillarId);
+    if(!pillar){toast('Mini pilar não encontrado.');return;}
+    pillar.liftMm=THREE.MathUtils.clamp(Number(((Number(pillar.liftMm)||0)+action.delta).toFixed(2)),0,4);
+    selectMiniPillar(pillar);
+    markMiniPillarsPending();
+    checkpoint();
+    toast(`Mini pilar ${pillar.id} elevado em +${pillar.liftMm.toFixed(1).replace('.',',')} mm. Atualizando estrutura…`);
     return;
   }
   if(action.type==='pinHeight'){
@@ -2574,7 +2977,518 @@ function applyComponentLayers(isolate=$('#isolatePlate').checked){
       });
     }
   }
+  for(const group of Object.values(tiBaseMarkers)){
+    const tbVisible=!isolate&&($('#showTiBasesToggle')?.checked!==false);
+    group.visible=tbVisible;
+  }
+  if(superstructure)superstructure.visible=superstructure.userData.layerVisible!==false;
 }
+function removeSuperstructure(){
+  if(superstructurePivot){
+    if(transform.object===superstructurePivot)transform.detach();
+    superstructurePivot.parent?.remove(superstructurePivot);
+    disposeObject(superstructurePivot);
+    superstructure=null;superstructurePivot=null;
+  }
+  superstructureReport=null;
+  if($('#exportSuperstructure'))$('#exportSuperstructure').disabled=true;
+  if($('#removeSuperstructureBtn'))$('#removeSuperstructureBtn').hidden=true;
+  if($('#superstructureStatus'))$('#superstructureStatus').textContent='Posicione ao menos 2 mini pilares na arcada e escolha o modelo desejado.';
+  renderImportedLayerList();
+  requestViewportRender();
+}
+function startSuperstructureBuild(){
+  const jaw=$('#plateJaw')?.value||'lower';
+  const jawPillars=miniPillars.filter(p=>p.jaw===jaw);
+  if(jawPillars.length<2){
+    toast('Posicione pelo menos 2 mini pilares na arcada para gerar a barra superior.');
+    if($('#superstructureStatus'))$('#superstructureStatus').textContent=`Arcada atual tem ${jawPillars.length} mini pilar(es). Adicione pelo menos 2.`;
+    return;
+  }
+  const modelMeta=SUPERSTRUCTURE_BAR_MODELS.find(m=>m.id===superstructureStyle)||SUPERSTRUCTURE_BAR_MODELS[0];
+  const barWidthMm=Number($('#superBarWidth')?.value)||modelMeta.defaultWidthMm;
+  const barHeightMm=modelMeta.defaultHeightMm;
+  const planeOffsetMm=Number($('#superPlaneHeight')?.value)||5.5;
+  const tibaseRecess=$('#superTiBaseRecess')?.checked!==false;
+  const reqId=++superstructureBuildId;
+  const payload=jawPillars.map(p=>{
+    const washerRise=Math.max(0,(Number($('#washerHeight')?.value)||0)-Math.min(.6,(Number($('#washerHeight')?.value)||0)*.75));
+    const rise=(Number($('#plateOffset')?.value)||0)+(Number($('#plateThickness')?.value)||1.5)+washerRise;
+    const baseNormal=Array.isArray(p.previewNormal)?p.previewNormal:p.normal;
+    const nVec=new THREE.Vector3(...(baseNormal||[0,1,0])).normalize();
+    const seat=Array.isArray(p.previewPosition)
+      ?new THREE.Vector3(...p.previewPosition)
+      :new THREE.Vector3(...p.position).addScaledVector(nVec,rise);
+    // Seat the cylinder collar right over the mini-pillar cone base
+    const collarOrigin=seat.clone().addScaledVector(nVec,Math.max(.35,(Number(p.height)||3)*.22));
+    return {id:p.id,position:collarOrigin.toArray(),normal:nVec.toArray(),height:p.height,baseDiameter:p.baseDiameter,topDiameter:p.topDiameter};
+  });
+  if($('#buildSuperstructure')){$('#buildSuperstructure').disabled=true;$('#buildSuperstructure').textContent='Gerando barra…';}
+  if($('#superstructureStatus'))$('#superstructureStatus').textContent=`Construindo barra superior (${modelMeta.name}) com cilindros nivelados…`;
+  worker.postMessage({type:'superstructure',id:reqId,input:{miniPillars:payload,style:superstructureStyle,barWidthMm,barHeightMm,planeOffsetMm,tibaseRecess,tolerance:Number($('#meshTolerance')?.value)||.03}});
+}
+function receiveSuperstructure(data){
+  if(data.id!==superstructureBuildId)return;
+  if($('#buildSuperstructure')){$('#buildSuperstructure').disabled=false;$('#buildSuperstructure').textContent='Gerar barra superior';}
+  if(data.error){
+    if($('#superstructureStatus'))$('#superstructureStatus').textContent='Erro ao gerar barra superior: '+data.error;
+    toast(data.error);
+    return;
+  }
+  const r=data.result;
+  if(superstructurePivot){superstructurePivot.parent?.remove(superstructurePivot);disposeObject(superstructurePivot);superstructure=null;superstructurePivot=null;}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(r.vertices,3));
+  g.setIndex(new THREE.BufferAttribute(r.indices,1));
+  if(r.renderNormals)g.setAttribute('normal',new THREE.BufferAttribute(r.renderNormals,3));
+  else g.computeVertexNormals();
+  const mat=new THREE.MeshPhysicalMaterial({color:0xcfd8e3,metalness:.92,roughness:.16,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.75,clearcoat:.28,clearcoatRoughness:.10,side:THREE.DoubleSide});
+  superstructure=new THREE.Mesh(g,mat);
+  superstructure.name='generated-superstructure';
+  superstructure.userData.layerRole='superstructure';
+  superstructure.userData.layerVisible=true;
+  superstructure.userData.layerOpacity=.96;
+  const jawName=$('#plateJaw')?.value||'lower';
+  superstructurePivot=new THREE.Group();
+  superstructurePivot.add(superstructure);
+  (jawName==='lower'?lower:upper).add(superstructurePivot);
+  superstructureReport={...r,jaw:jawName,generatedAt:new Date().toISOString()};
+  const modelMeta=SUPERSTRUCTURE_BAR_MODELS.find(m=>m.id===r.style)||SUPERSTRUCTURE_BAR_MODELS[0];
+  if($('#exportSuperstructure'))$('#exportSuperstructure').disabled=false;
+  if($('#removeSuperstructureBtn'))$('#removeSuperstructureBtn').hidden=false;
+  if($('#superstructureStatus'))$('#superstructureStatus').textContent=`Barra superior (${modelMeta.name}) gerada · ${r.cylinders.length} cilindros nivelados · ${(r.volume).toFixed(0)} mm³ · malha fechada.`;
+  renderImportedLayerList();
+  applyClippingPlanes();
+  requestViewportRender();
+  toast(`Barra superior (${modelMeta.name}) gerada sobre os ${r.cylinders.length} mini pilares.`);
+}
+function exportSuperstructureStl(){
+  if(!superstructure?.geometry){toast('Gere a barra superior antes de baixar o STL.');return;}
+  const mesh=new THREE.Mesh(superstructure.geometry);
+  mesh.updateMatrixWorld(true);
+  const data=new STLExporter().parse(mesh,{binary:true});
+  const buffer=data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);
+  const style=superstructureReport?.style||'quadrada';
+  const jaw=superstructureReport?.jaw||'lower';
+  download(buffer,`barra-superior-${style}-${jaw}-mm.stl`,'model/stl');
+  toast('STL da barra superior exportado.');
+}
+document.querySelectorAll('#barModelGrid [data-bar-model]').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    superstructureStyle=btn.dataset.barModel||'square';
+    document.querySelectorAll('#barModelGrid [data-bar-model]').forEach(item=>{
+      const active=item===btn;
+      item.classList.toggle('active',active);
+      item.setAttribute('aria-pressed',String(active));
+    });
+    const meta=SUPERSTRUCTURE_BAR_MODELS.find(m=>m.id===superstructureStyle);
+    if(meta&&$('#superBarWidth'))$('#superBarWidth').value=String(meta.defaultWidthMm);
+    if(superstructure)startSuperstructureBuild();
+  });
+});
+if($('#buildSuperstructure'))$('#buildSuperstructure').onclick=startSuperstructureBuild;
+if($('#exportSuperstructure'))$('#exportSuperstructure').onclick=exportSuperstructureStl;
+if($('#removeSuperstructureBtn'))$('#removeSuperstructureBtn').onclick=()=>{removeSuperstructure();toast('Barra superior removida.');};
+for(const id of ['superPlaneHeight','superBarWidth','superTiBaseRecess']){
+  const el=$('#'+id);
+  if(el)el.addEventListener('change',()=>{if(superstructure)startSuperstructureBuild();});
+}
+if($('#miniPillarShowToggle')){
+  $('#miniPillarShowToggle').addEventListener('change',e=>{
+    if($('#showMiniPillars'))$('#showMiniPillars').checked=e.target.checked;
+    layers();
+  });
+}
+if($('#showMiniPillars')){
+  $('#showMiniPillars').addEventListener('change',e=>{
+    if($('#miniPillarShowToggle'))$('#miniPillarShowToggle').checked=e.target.checked;
+  });
+}
+if($('#showTiBasesToggle')){
+  $('#showTiBasesToggle').addEventListener('change',()=>{refreshMiniPillarMarkers();requestViewportRender();});
+}
+if($('#miniPillarCupStandard')){
+  $('#miniPillarCupStandard').addEventListener('change',()=>{if(plate&&miniPillars.length)scheduleLiveBuild();});
+}
+if($('#miniPillarUprightToggle')){
+  $('#miniPillarUprightToggle').addEventListener('change',()=>{
+    refreshMiniPillarMarkers();
+    if(plate&&miniPillars.length)scheduleLiveBuild();
+  });
+}
+if($('#miniPillarCupHeight')&&$('#miniPillarCupHeightRange')){
+  const cupNum=$('#miniPillarCupHeight'),cupRange=$('#miniPillarCupHeightRange');
+  const applyCupHeight=(val)=>{
+    const v=THREE.MathUtils.clamp(Number(val)||1.5,.6,4.5);
+    cupNum.value=String(v);cupRange.value=String(v);
+    refreshMiniPillarMarkers();
+    if(plate&&miniPillars.length)scheduleLiveBuild();
+  };
+  cupNum.addEventListener('input',e=>{if(e.target.value!=='')applyCupHeight(e.target.value);});
+  cupRange.addEventListener('input',e=>applyCupHeight(e.target.value));
+}
+if($('#singularTiBaseInput')){
+  $('#singularTiBaseInput').addEventListener('change',async e=>{
+    const file=e.target.files?.[0];
+    if(!file)return;
+    try{
+      const geo=new STLLoader().parse(await file.arrayBuffer());
+      geo.computeBoundingBox();
+      const box=geo.boundingBox;
+      const center=box.getCenter(new THREE.Vector3());
+      // Seat base at y = 0 centered on X/Z
+      geo.translate(-center.x,-box.min.y,-center.z);
+      computeWeldedStlNormals(geo);
+      if(singularTiBaseGeometry)singularTiBaseGeometry.dispose();
+      singularTiBaseGeometry=geo;
+      singularTiBaseName=file.name;
+      if($('#showTiBasesToggle'))$('#showTiBasesToggle').checked=true;
+      refreshMiniPillarMarkers();
+      if($('#superstructureStatus'))$('#superstructureStatus').textContent=`STL Singular carregado (${file.name}) e aplicado sobre os mini pilares.`;
+      toast(`Biblioteca Singular aplicada: ${file.name}`);
+    }catch(err){
+      toast('Não foi possível ler o STL Singular selecionado.');
+    }finally{e.target.value='';}
+  });
+}
+function findProsthesisEntry(){
+  return importedSTLLayers.find(entry=>entry.role==='prosthesis')
+    ||importedSTLLayers.find(entry=>/protese|pr[oó]tese|dent|arch|wax/i.test(entry.file?.name||''));
+}
+async function buildSystemProsthesisForArch(jawName){
+  if(generatedProsthesisGroup){
+    generatedProsthesisGroup.parent?.remove(generatedProsthesisGroup);
+    disposeObject(generatedProsthesisGroup);
+    generatedProsthesisGroup=null;
+  }
+  const jawGroup=jawName==='lower'?lower:upper;
+  const jawPins=pins.filter(p=>p.userData.jaw===jawName);
+  const jawPillars=miniPillars.filter(p=>p.jaw===jawName);
+  const anchorPts=[
+    ...jawPins.map(p=>p.position.clone()),
+    ...jawPillars.map(p=>new THREE.Vector3(...(p.previewPosition||p.position)))
+  ];
+  if(anchorPts.length<2)throw Error('Posicione ao menos 2 parafusos ou mini pilares para gerar a prótese de prova.');
+
+  // Load ONLY the anatomical tooth crowns from teeth.glb (exclude the tall
+  // BodyParts3D jaw-gum shell that rises behind the molars).
+  const gltf=await new GLTFLoader().loadAsync('./teeth.glb');
+  gltf.scene.updateMatrixWorld(true);
+  const teethMeshes=[];
+  gltf.scene.traverse(m=>{
+    if(!m.isMesh)return;
+    const name=String(m.name||'').toLowerCase();
+    const isLower=name.startsWith('lower-');
+    const isUpper=name.startsWith('upper-');
+    const isBone=name.includes('mandible')||name.includes('maxilla');
+    const isGum=name.includes('gum');
+    if(isBone||isGum)return;
+    if((jawName==='lower'&&isLower)||(jawName==='upper'&&isUpper)){
+      teethMeshes.push(m);
+    }
+  });
+  if(!teethMeshes.length){disposeObject(gltf.scene);throw Error('Biblioteca de dentes indisponível.');}
+
+  // Compute source arch geometry in mm (×40 from manifest)
+  const srcGroup=new THREE.Group();
+  const srcBox=new THREE.Box3();
+  const toothMat=new THREE.MeshPhysicalMaterial({color:0xf4ecdc,roughness:.24,metalness:0,clearcoat:.38,transparent:true,opacity:.66,depthWrite:false,side:THREE.DoubleSide});
+  for(const mesh of teethMeshes){
+    const g=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    g.scale(40,40,40);
+    g.computeVertexNormals();
+    const m=new THREE.Mesh(g,toothMat.clone());
+    srcGroup.add(m);
+    g.computeBoundingBox();
+    srcBox.union(g.boundingBox);
+  }
+  disposeObject(gltf.scene);
+
+  const srcCenter=srcBox.getCenter(new THREE.Vector3());
+  const srcSize=srcBox.getSize(new THREE.Vector3());
+  // Seat the cervical third of the crowns near y=0 (root tips extend below y=0
+  // in BodyParts3D, so shift up by 38% of tooth height so the crowns sit right
+  // above the bar/mini-pillars rather than floating high on the roots).
+  const crownBaseY=srcBox.min.y+srcSize.y*.38;
+  for(const m of srcGroup.children){
+    m.geometry.translate(-srcCenter.x,-crownBaseY,-srcCenter.z);
+    m.geometry.computeBoundingBox();
+  }
+
+  // Compute true arch frame from the ORDERED screws (endpoints = posterior
+  // left/right; middle screw = anterior symphysis).
+  const upAxis=uprightMiniPillarNormal(jawName);
+  const orderedPins=jawPins.length>=2?jawPins.map(p=>p.position.clone()):anchorPts;
+  const pStart=orderedPins[0], pEnd=orderedPins[orderedPins.length-1];
+  const pMid=orderedPins[Math.floor(orderedPins.length/2)];
+  const backMid=pStart.clone().add(pEnd).multiplyScalar(.5);
+  let frontAxis=pMid.clone().sub(backMid);
+  frontAxis.addScaledVector(upAxis,-frontAxis.dot(upAxis));
+  if(frontAxis.lengthSq()<1e-4)frontAxis.set(0,0,1);
+  else frontAxis.normalize();
+  // Ensure right-handed basis (sideAxis = up × front -> +X right, +Y up, +Z front)
+  const sideAxis=new THREE.Vector3().crossVectors(upAxis,frontAxis).normalize();
+  frontAxis=new THREE.Vector3().crossVectors(sideAxis,upAxis).normalize();
+
+  const archCenter=new THREE.Vector3();
+  for(const pt of anchorPts)archCenter.add(pt);
+  archCenter.divideScalar(anchorPts.length);
+
+  let minS=Infinity,maxS=-Infinity,minF=Infinity,maxF=-Infinity,avgU=0;
+  for(const pt of anchorPts){
+    const d=pt.clone().sub(archCenter);
+    const s=d.dot(sideAxis),f=d.dot(frontAxis),u=d.dot(upAxis);
+    if(s<minS)minS=s;if(s>maxS)maxS=s;
+    if(f<minF)minF=f;if(f>maxF)maxF=f;
+    avgU+=u;
+  }
+  avgU/=anchorPts.length;
+  const targetWidth=Math.max(38,(maxS-minS)+10);
+  const targetDepth=Math.max(30,(maxF-minF)+10);
+  const scaleX=THREE.MathUtils.clamp(targetWidth/(srcSize.x||54),.72,1.35);
+  const scaleZ=THREE.MathUtils.clamp(targetDepth/(srcSize.z||44),.72,1.35);
+  const scaleY=THREE.MathUtils.clamp((scaleX+scaleZ)*.5,.80,1.25);
+
+  const basis=new THREE.Matrix4().makeBasis(sideAxis,upAxis,frontAxis);
+  const q=new THREE.Quaternion().setFromRotationMatrix(basis);
+  const baseOrigin=archCenter.clone()
+    .addScaledVector(sideAxis,(minS+maxS)*.5)
+    .addScaledVector(frontAxis,(minF+maxF)*.5)
+    .addScaledVector(upAxis,avgU+1.5);
+
+  generatedProsthesisGroup=new THREE.Group();
+  generatedProsthesisGroup.name='exoarc-generated-prosthesis';
+  generatedProsthesisGroup.userData.layerOpacity=.64;
+  generatedProsthesisGroup.userData.basePosition=baseOrigin.clone();
+  generatedProsthesisGroup.position.copy(baseOrigin);
+  generatedProsthesisGroup.quaternion.copy(q);
+  generatedProsthesisGroup.scale.set(scaleX,scaleY,scaleZ);
+  for(const m of [...srcGroup.children])generatedProsthesisGroup.add(m);
+  jawGroup.add(generatedProsthesisGroup);
+  generatedProsthesisGroup.updateMatrixWorld(true);
+
+  // Extract world-in-jaw triangles for exact geometric fit analysis
+  const jawInv=jawGroup.matrixWorld.clone().invert();
+  const triParts=[];
+  let totalFloats=0;
+  generatedProsthesisGroup.traverse(m=>{
+    if(!m.isMesh||!m.geometry?.attributes?.position)return;
+    const raw=m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone();
+    raw.applyMatrix4(m.matrixWorld).applyMatrix4(jawInv);
+    const arr=new Float32Array(raw.attributes.position.array);
+    triParts.push(arr);totalFloats+=arr.length;
+    raw.dispose();
+  });
+  const combined=new Float32Array(totalFloats);
+  let off=0;
+  for(const part of triParts){combined.set(part,off);off+=part.length;}
+  return {triangles:combined,sourceLabel:'Prótese de prova gerada pelo ExoArc'};
+}
+function applyExplodedView(mm=0){
+  explodedViewMm=Math.max(0,Math.min(16,Number(mm)||0));
+  if($('#explodedViewValue'))$('#explodedViewValue').textContent=`${explodedViewMm.toFixed(1).replace('.',',')} mm`;
+  const jawName=$('#plateJaw')?.value||'lower';
+  const axis=uprightMiniPillarNormal(jawName);
+  const prosth=findProsthesisEntry();
+  if(prosth?.mesh)prosth.mesh.position.copy(axis).multiplyScalar(explodedViewMm);
+  if(generatedProsthesisGroup&&generatedProsthesisGroup.userData.basePosition){
+    generatedProsthesisGroup.position.copy(generatedProsthesisGroup.userData.basePosition).addScaledVector(axis,explodedViewMm);
+  }
+  if(superstructurePivot)superstructurePivot.position.copy(axis).multiplyScalar(explodedViewMm*.55);
+  if(tiBaseMarkers[jawName])tiBaseMarkers[jawName].position.copy(axis).multiplyScalar(explodedViewMm*.32);
+  if(prosthesisFitGroup)prosthesisFitGroup.position.copy(axis).multiplyScalar(explodedViewMm*.55);
+  requestViewportRender();
+}
+function clearProsthesisFitTest(){
+  if(prosthesisFitGroup){
+    prosthesisFitGroup.parent?.remove(prosthesisFitGroup);
+    disposeObject(prosthesisFitGroup);
+    prosthesisFitGroup=null;
+  }
+  if(generatedProsthesisGroup){
+    generatedProsthesisGroup.parent?.remove(generatedProsthesisGroup);
+    disposeObject(generatedProsthesisGroup);
+    generatedProsthesisGroup=null;
+  }
+  prosthesisFitReport=null;
+  if($('#explodedViewRange'))$('#explodedViewRange').value='0';
+  applyExplodedView(0);
+  if($('#clearProsthesisFitBtn'))$('#clearProsthesisFitBtn').disabled=true;
+  if($('#prosthesisFitMetrics'))$('#prosthesisFitMetrics').hidden=true;
+  if($('#prosthesisFitIssues'))$('#prosthesisFitIssues').replaceChildren();
+  const badge=$('#prosthesisFitBadge');
+  if(badge){badge.className='prosthesis-fit-badge';badge.textContent='Pronto';}
+  if($('#prosthesisFitStatus'))$('#prosthesisFitStatus').textContent='Aplica a prótese (PROTESE.stl do caso ou prótese de prova ExoArc) no lugar exato da arcada e verifica canais, parede mínima e invasões.';
+  renderImportedLayerList();
+  requestViewportRender();
+}
+async function runProsthesisFitTest(){
+  const jawName=$('#plateJaw')?.value||'lower';
+  const jawPillars=miniPillars.filter(p=>p.jaw===jawName);
+  if(!superstructure&&!jawPillars.length){
+    toast('Posicione os mini pilares ou gere a barra superior antes de testar o encaixe da prótese.');
+    return;
+  }
+  const prosth=findProsthesisEntry();
+  let prosthesisTriangles=null;
+  let sourceLabel='';
+  if($('#runProsthesisFitBtn')){$('#runProsthesisFitBtn').disabled=true;$('#runProsthesisFitBtn').textContent='Analisando…';}
+  try{
+    if(prosth?.geometry?.attributes?.position?.count){
+      prosth.visible=true;
+      prosth.mesh.userData.layerVisible=true;
+      prosth.mesh.visible=true;
+      prosth.opacity=Math.min(prosth.opacity||1,.62);
+      prosth.mesh.userData.layerOpacity=prosth.opacity;
+      applyImportedLayerOpacity(prosth);
+      const rawGeo=prosth.geometry.index?prosth.geometry.toNonIndexed():prosth.geometry;
+      prosthesisTriangles=new Float32Array(rawGeo.attributes.position.array);
+      if(rawGeo!==prosth.geometry)rawGeo.dispose();
+      sourceLabel=prosth.file?.name||'PROTESE.stl';
+    }else{
+      if($('#prosthesisFitStatus'))$('#prosthesisFitStatus').textContent='Montando prótese de prova ExoArc alinhada à arcada…';
+      const built=await buildSystemProsthesisForArch(jawName);
+      prosthesisTriangles=built.triangles;
+      sourceLabel=built.sourceLabel;
+    }
+    renderImportedLayerList();
+  }catch(err){
+    if($('#runProsthesisFitBtn')){$('#runProsthesisFitBtn').disabled=false;$('#runProsthesisFitBtn').textContent='Testar prótese no 3D';}
+    toast(err?.message||'Falha ao preparar a prótese.');
+    return;
+  }
+
+  const cylinders=superstructureReport?.cylinders?.length
+    ?superstructureReport.cylinders
+    :jawPillars.map(p=>{
+      const washerRise=Math.max(0,(Number($('#washerHeight')?.value)||0)-Math.min(.6,(Number($('#washerHeight')?.value)||0)*.75));
+      const rise=(Number($('#plateOffset')?.value)||0)+(Number($('#plateThickness')?.value)||1.5)+washerRise;
+      const nVec=new THREE.Vector3(...(p.previewNormal||p.normal||[0,1,0])).normalize();
+      const base=Array.isArray(p.previewPosition)?p.previewPosition:new THREE.Vector3(...p.position).addScaledVector(nVec,rise).toArray();
+      const h=Number($('#superPlaneHeight')?.value)||5.5;
+      return {id:p.id,basePosition:base,topPosition:new THREE.Vector3(...base).addScaledVector(nVec,h).toArray(),axis:nVec.toArray(),heightMm:h};
+    });
+
+  const superstructureVertices=superstructure?.geometry?.attributes?.position?.array
+    ?new Float32Array(superstructure.geometry.attributes.position.array)
+    :null;
+
+  const reqId=++prosthesisFitBuildId;
+  if($('#prosthesisFitStatus'))$('#prosthesisFitStatus').textContent=`Verificando encaixe em ${sourceLabel}…`;
+  worker.postMessage({
+    type:'prosthesis-fit',
+    id:reqId,
+    input:{prosthesisTriangles,superstructureVertices,cylinders,minWallMm:1.0}
+  });
+}
+function receiveProsthesisFit(data){
+  if(data.id!==prosthesisFitBuildId)return;
+  if($('#runProsthesisFitBtn')){$('#runProsthesisFitBtn').disabled=false;$('#runProsthesisFitBtn').textContent='Testar prótese no 3D';}
+  if(data.error){
+    toast(data.error);
+    if($('#prosthesisFitStatus'))$('#prosthesisFitStatus').textContent='Erro ao analisar prótese: '+data.error;
+    return;
+  }
+  const rep=data.result;
+  prosthesisFitReport=rep;
+  if(prosthesisFitGroup){prosthesisFitGroup.parent?.remove(prosthesisFitGroup);disposeObject(prosthesisFitGroup);prosthesisFitGroup=null;}
+  const jawName=$('#plateJaw')?.value||'lower';
+  const jawGroup=jawName==='lower'?lower:upper;
+  prosthesisFitGroup=new THREE.Group();
+  prosthesisFitGroup.name='prosthesis-fit-overlay';
+
+  // Render screw-access channels (green = ideal occlusal, amber = angled/thin, red = error)
+  for(const ch of rep.channels||[]){
+    const color=ch.status==='error'?0xe82a2a:ch.status==='warning'?0xf0a030:0x2ec773;
+    const base=new THREE.Vector3(...ch.basePosition);
+    const exit=new THREE.Vector3(...ch.exitPoint);
+    const axis=new THREE.Vector3(...ch.axis).normalize();
+    const len=Math.max(2.5,exit.clone().sub(base).dot(axis)+1.2);
+    const tube=new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15,1.15,len,24,1,false),
+      new THREE.MeshBasicMaterial({color,transparent:true,opacity:.48,depthWrite:false})
+    );
+    tube.position.copy(base).addScaledVector(axis,len/2);
+    tube.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
+    tube.renderOrder=35;
+    prosthesisFitGroup.add(tube);
+
+    const exitRing=new THREE.Mesh(
+      new THREE.TorusGeometry(1.35,.22,12,32),
+      new THREE.MeshBasicMaterial({color,depthTest:false,transparent:true,opacity:.95})
+    );
+    exitRing.position.copy(exit);
+    exitRing.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),axis);
+    exitRing.renderOrder=42;
+    prosthesisFitGroup.add(exitRing);
+  }
+  // Render exact 3D error / thin-wall markers
+  for(const pt of rep.errorPoints||[]){
+    const dot=new THREE.Mesh(new THREE.SphereGeometry(.75,16,12),new THREE.MeshBasicMaterial({color:0xe82a2a,depthTest:false,transparent:true,opacity:.92}));
+    dot.position.set(pt[0],pt[1],pt[2]);dot.renderOrder=43;prosthesisFitGroup.add(dot);
+  }
+  for(const pt of rep.warningPoints||[]){
+    const dot=new THREE.Mesh(new THREE.SphereGeometry(.55,14,10),new THREE.MeshBasicMaterial({color:0xf0a030,depthTest:false,transparent:true,opacity:.85}));
+    dot.position.set(pt[0],pt[1],pt[2]);dot.renderOrder=41;prosthesisFitGroup.add(dot);
+  }
+  jawGroup.add(prosthesisFitGroup);
+  applyExplodedView(explodedViewMm);
+
+  const badge=$('#prosthesisFitBadge');
+  if(badge){
+    badge.className='prosthesis-fit-badge is-'+rep.overallStatus;
+    badge.textContent=rep.overallStatus==='pass'
+      ?'✓ Encaixe aprovado'
+      :rep.overallStatus==='error'
+        ?`✕ ${rep.errorCount} erro${rep.errorCount===1?'':'s'}`
+        :`⚠ ${rep.warningCount} alerta${rep.warningCount===1?'':'s'}`;
+  }
+  const okCh=(rep.channels||[]).filter(c=>c.status==='ok').length;
+  if($('#prosthesisFitMetrics'))$('#prosthesisFitMetrics').hidden=false;
+  if($('#pfMetricChannels'))$('#pfMetricChannels').textContent=`${okCh}/${(rep.channels||[]).length}`;
+  if($('#pfMetricWall'))$('#pfMetricWall').textContent=rep.minWallFoundMm!==null?`${rep.minWallFoundMm.toFixed(2).replace('.',',')} mm`:'—';
+  if($('#pfMetricOut'))$('#pfMetricOut').textContent=rep.worstProtrusionMm>0?`+${rep.worstProtrusionMm.toFixed(2).replace('.',',')} mm`:'0 mm';
+
+  const list=$('#prosthesisFitIssues');
+  if(list){
+    list.replaceChildren();
+    if(!rep.issues.length){
+      const okItem=document.createElement('div');
+      okItem.className='prosthesis-issue-btn is-ok';
+      okItem.innerHTML='<strong>✓ Estrutura e canais 100% dentro da prótese</strong><small>Todas as saídas de parafuso estão em posição oclusal e com espessura mínima respeitada.</small>';
+      list.append(okItem);
+    }else{
+      for(const issue of rep.issues){
+        const btn=document.createElement('button');
+        btn.type='button';
+        btn.className='prosthesis-issue-btn is-'+issue.severity;
+        const t=document.createElement('strong');t.textContent=(issue.severity==='error'?'✕ ':'⚠ ')+issue.title;
+        const d=document.createElement('small');d.textContent=issue.detail;
+        btn.append(t,d);
+        if(Array.isArray(issue.point)){
+          btn.onclick=()=>{
+            const worldPt=jawGroup.localToWorld(new THREE.Vector3(...issue.point));
+            orbit.target.copy(worldPt);
+            const offset=camera.position.clone().sub(orbit.target).normalize().multiplyScalar(32);
+            camera.position.copy(worldPt).add(offset);
+            orbit.update();
+            requestViewportRender();
+          };
+        }
+        list.append(btn);
+      }
+    }
+  }
+  if($('#clearProsthesisFitBtn'))$('#clearProsthesisFitBtn').disabled=false;
+  if($('#prosthesisFitStatus'))$('#prosthesisFitStatus').textContent=rep.overallStatus==='pass'
+    ?'Encaixe verificado sem invasões ou paredes finas. Use a vista explodida ou Corte 2D para inspeção final.'
+    :'Clique em qualquer item acima para focar a câmera 3D exatamente no ponto do erro.';
+  requestViewportRender();
+  toast(rep.overallStatus==='pass'?'Teste da prótese aprovado sem erros!':`Teste da prótese concluído com ${rep.errorCount} erro(s) e ${rep.warningCount} alerta(s).`);
+}
+if($('#runProsthesisFitBtn'))$('#runProsthesisFitBtn').onclick=runProsthesisFitTest;
+if($('#clearProsthesisFitBtn'))$('#clearProsthesisFitBtn').onclick=clearProsthesisFitTest;
+if($('#explodedViewRange'))$('#explodedViewRange').addEventListener('input',e=>applyExplodedView(e.target.value));
 function layers(){const isolate=$('#isolatePlate').checked;for(const m of surfaces){const imported=m.userData.layerId!==undefined;m.visible=!isolate&&(imported?m.userData.layerVisible!==false:(!['mandible','right-maxilla','left-maxilla'].includes(m.name)||$('#bonesToggle').checked));}if(gingivaThicknessOverlay){gingivaThicknessOverlay.visible=!isolate&&gingivaThicknessMapActive;if(gingivaThicknessMapData?.mesh&&gingivaThicknessOverlay.visible)gingivaThicknessMapData.mesh.visible=false;}if(plate)plate.visible=plate.userData.layerVisible!==false;applyComponentLayers(isolate);for(const [group,jaw] of [[upperToothLabels,upper],[lowerToothLabels,lower]])group.visible=!isolate&&$('#showToothNames').checked&&jaw.visible;transform.visible=!isolate&&Boolean(transform.object)&&visibleSurface(transform.object);if(isolate)transform.detach();if(typeof updatePlacementGuide==='function')updatePlacementGuide();requestViewportRender();}
 $('#isolatePlate').onchange=()=>{if($('#isolatePlate').checked&&tool==='plateMove')setTool('select');layers();fit();};
 for(const id of ['showPins','showMiniPillars','showPinNumbers','showMiniPillarNumbers'])$('#'+id).onchange=layers;
@@ -2671,20 +3585,48 @@ function registrationConfirmedForClinicalGate(){
   const jaw=$('#plateJaw')?.value||'lower';
   return planningReference(jaw).registrationConfirmed===true;
 }
+const TERMS_OF_USE_VERSION='2026-12-v1';
+function manufacturingAcknowledgements(){
+  const professionalReview=Boolean($('#professionalReviewAcknowledged')?.checked);
+  const riskAccepted=Boolean($('#manufacturingRiskAccepted')?.checked);
+  const termsAccepted=Boolean($('#termsOfUseAccepted')?.checked);
+  return {
+    professionalReview,
+    riskAccepted,
+    termsAccepted,
+    allAccepted:professionalReview&&riskAccepted&&termsAccepted,
+    missingCount:[professionalReview,riskAccepted,termsAccepted].filter(v=>!v).length
+  };
+}
 function renderClinicalReadinessGate(gate){
   const status=$('#clinicalGateStatus'),button=$('#exportManufacturingPlate');
   if(!status)return;
-  const blockerText=gate.blockers.length?` Bloqueios: ${gate.blockers.slice(0,3).join(' ')}`:'';
-  status.textContent=gate.digitalManufacturingEligible
-    ? 'Gate digital concluído. O arquivo ainda exige conferência profissional e não representa validação clínica.'
-    : `Fabricação bloqueada até concluir os requisitos digitais.${blockerText}`;
-  status.className=`clinical-gate-status ${gate.digitalManufacturingEligible?'ready':'blocked'}`;
-  if(button){button.disabled=!gate.digitalManufacturingEligible||!plate||signature()!==plateSignature;button.title=button.disabled?'Conclua os bloqueios digitais e gere a prévia novamente.':'Baixar candidato de fabricação após verificação digital';}
+  const ack=manufacturingAcknowledgements();
+  const readyToExport=Boolean(plate&&buildReport&&signature()===plateSignature&&gate?.clinicalReleaseEligible&&ack.allAccepted);
+  const advisoryText=gate?.blockers?.length?` Avisos técnicos registrados: ${gate.blockers.slice(0,2).join(' ')}`:'';
+  if(!gate?.clinicalReleaseEligible){
+    status.textContent='STL para fabricação indisponível: validação clínica pendente e regularização do software não comprovada. Use o STL de estudo apenas para revisão.';
+    status.className='clinical-gate-status blocked';
+  }else if(readyToExport){
+    status.textContent=gate?.blockers?.length
+      ? `STL de fabricação liberado sob responsabilidade profissional.${advisoryText}`
+      : 'Revisão, ciência de riscos e Termos de Uso confirmados · STL de fabricação liberado.';
+    status.className='clinical-gate-status ready';
+  }else{
+    status.textContent=`Marque as 3 confirmações acima para liberar o STL de fabricação (${3-ack.missingCount}/3).${advisoryText}`;
+    status.className='clinical-gate-status blocked';
+  }
+  if(button){
+    button.disabled=!readyToExport;
+    button.title=readyToExport
+      ? 'Baixar STL para fabricação sob responsabilidade profissional'
+      : 'A fabricação exige liberação clínica e regulatória, prévia atualizada e revisão profissional.';
+  }
 }
 function syncClinicalReadiness(){
   if(!buildReport){
     const status=$('#clinicalGateStatus'),button=$('#exportManufacturingPlate');
-    if(status){status.textContent='Gere a prévia para executar os gates de fabricação.';status.className='clinical-gate-status blocked';}
+    if(status){status.textContent='STL para fabricação indisponível: validação clínica pendente e regularização do software não comprovada.';status.className='clinical-gate-status blocked';}
     if(button)button.disabled=true;
     return null;
   }
@@ -2693,6 +3635,7 @@ function syncClinicalReadiness(){
     miniPillars:miniPillars.filter(pillar=>pillar.jaw===buildReport.jaw)
   });
   buildReport.componentDefinitions=components;
+  const ack=manufacturingAcknowledgements();
   const gate=evaluateClinicalReadiness({
     unitsConfirmed,
     patientContextConfirmed:clinicalPatientContextConfirmed(),
@@ -2703,14 +3646,14 @@ function syncClinicalReadiness(){
     gingivaThickness:buildReport.gingivaThickness,
     componentDefinitions:components,
     stalePreview:signature()!==plateSignature,
-    professionalReviewAcknowledged:Boolean($('#professionalReviewAcknowledged')?.checked),
+    professionalReviewAcknowledged:ack.professionalReview,
     clinicalValidationCompleted:false
   });
   buildReport.clinicalReadiness=gate;
   renderClinicalReadinessGate(gate);
   return gate;
 }
-function receiveBuild({data}){if(data.id!==buildId)return;if(data.type==='progress'){updateBuildProgress(data.percent,data.stage);return;}workerBusy=false;clearTimeout(buildTimer);finishBuildProgress(!data.error);const wasLive=liveBuildRequested;liveBuildRequested=false;$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;if(data.error){if(wasLive)removePlate();$('#plateStatus').textContent='Motivo técnico: '+data.error;showBuildFailure(data.error,data.attempts,data.diagnostics||null);return;}if(signature()!==pendingSignature){$('#plateStatus').textContent='Os pontos mudaram durante o cálculo. A nova prévia será atualizada automaticamente.';$('#buildPlate').textContent='Atualizando…';$('#footerState').textContent='Alterações pendentes · recalculando';$('#footerState').classList.add('warning');if(wasLive||liveBuildDirty)scheduleLiveBuild();return;}const originalOffset=Number($('#plateOffset').value);if(data.result.appliedOffset!==originalOffset){$('#plateOffset').value=data.result.appliedOffset;checkpoint();}pendingSignature=signature();if(platePivot){if(transform.object===platePivot)transform.detach();platePivot.parent?.remove(platePivot);disposeObject(platePivot);plate=null;platePivot=null;}const g=new THREE.BufferGeometry(),renderVertices=data.result.renderVertices??data.result.vertices,renderIndices=data.result.renderIndices??data.result.indices;g.setAttribute('position',new THREE.BufferAttribute(renderVertices,3));if(renderIndices)g.setIndex(new THREE.BufferAttribute(renderIndices,1));if(data.result.renderNormals)g.setAttribute('normal',new THREE.BufferAttribute(data.result.renderNormals,3));else g.computeVertexNormals();g.computeBoundingBox();g.boundingBox.getCenter(plateGeometryCenter);plate=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({color:0xdbe3ee,roughness:.11,metalness:.94,envMap:metalEnvironment,envMapIntensity:1.85,clearcoat:.35,clearcoatRoughness:.08,side:THREE.DoubleSide}));plate.userData.renderMaterial=plate.material;plate.position.copy(plateGeometryCenter).negate();platePivot=new THREE.Group();setPlateTranslation();platePivot.add(plate);($('#plateJaw').value==='lower'?lower:upper).add(platePivot);plateSignature=pendingSignature;plateVolume=data.result.volume;plateBaseAudit=data.result.audit;
+function receiveBuild({data}){if(data.type==='superstructure'){receiveSuperstructure(data);return;}if(data.type==='prosthesis-fit'){receiveProsthesisFit(data);return;}if(data.id!==buildId)return;if(data.type==='progress'){updateBuildProgress(data.percent,data.stage);return;}workerBusy=false;clearTimeout(buildTimer);finishBuildProgress(!data.error);const wasLive=liveBuildRequested;liveBuildRequested=false;$('#buildPlate').disabled=false;$('#cancelBuild').disabled=true;if(data.error){if(wasLive)removePlate();$('#plateStatus').textContent='Motivo técnico: '+data.error;showBuildFailure(data.error,data.attempts,data.diagnostics||null);return;}if(signature()!==pendingSignature){$('#plateStatus').textContent='Os pontos mudaram durante o cálculo. A nova prévia será atualizada automaticamente.';$('#buildPlate').textContent='Atualizando…';$('#footerState').textContent='Alterações pendentes · recalculando';$('#footerState').classList.add('warning');if(wasLive||liveBuildDirty)scheduleLiveBuild();return;}const originalOffset=Number($('#plateOffset').value);if(data.result.appliedOffset!==originalOffset){$('#plateOffset').value=data.result.appliedOffset;checkpoint();}pendingSignature=signature();if(platePivot){if(transform.object===platePivot)transform.detach();platePivot.parent?.remove(platePivot);disposeObject(platePivot);plate=null;platePivot=null;}const g=new THREE.BufferGeometry(),renderVertices=data.result.renderVertices??data.result.vertices,renderIndices=data.result.renderIndices??data.result.indices;g.setAttribute('position',new THREE.BufferAttribute(renderVertices,3));if(renderIndices)g.setIndex(new THREE.BufferAttribute(renderIndices,1));if(data.result.renderNormals)g.setAttribute('normal',new THREE.BufferAttribute(data.result.renderNormals,3));else g.computeVertexNormals();g.computeBoundingBox();g.boundingBox.getCenter(plateGeometryCenter);plate=new THREE.Mesh(g,new THREE.MeshPhysicalMaterial({color:0xdbe3ee,roughness:.11,metalness:.94,envMap:metalEnvironment,envMapIntensity:1.85,clearcoat:.35,clearcoatRoughness:.08,side:THREE.DoubleSide}));plate.userData.renderMaterial=plate.material;plate.position.copy(plateGeometryCenter).negate();platePivot=new THREE.Group();setPlateTranslation();platePivot.add(plate);($('#plateJaw').value==='lower'?lower:upper).add(platePivot);plateSignature=pendingSignature;plateVolume=data.result.volume;plateBaseAudit=data.result.audit;
   buildReport={schemaVersion:1,generatedAt:new Date().toISOString(),units:'mm',frame:'Referencial local da arcada, com abertura visual removida',jaw:$('#plateJaw').value,parameters:structureParameters(),placementMm:platePlacement.toArray(),geometry:{...data.result.audit,boundsMm:shiftedBounds(data.result.audit.boundsMm,platePlacement.toArray())},clearance:null,lastDistanceMap:data.result.distanceMap?{minDistanceMm:data.result.distanceMap.minDistanceMm,worstPoint:data.result.distanceMap.worstPoint,counts:data.result.distanceMap.counts,contactMask:data.result.distanceMap.contactMask}:null,surfaceClearanceMm:data.result.surfaceClearanceMm??null,surfaceClearanceWarning:Boolean(data.result.surfaceClearanceWarning),surfaceCrossingPoint:data.result.surfaceCrossingPoint??null,surfaceFit:data.result.surfaceFit??null,boneSupport:data.result.approximation?.boneSupport??null,boneSupportSeats:data.result.boneSupportSeats??[],gingivaContactExemptions:data.result.gingivaContactExemptions??[],approximation:data.result.approximation,components:data.result.components,validationWarnings:data.result.validationWarnings??[],componentDefinitions:null,clinicalReadiness:null,manufacturing:{printer:null,material:null,requiredToleranceMm:null,validated:false,purpose:'digital-manufacturing-candidate'},limitations:['Encaixe anatômico e colisões não verificados por análise volumétrica integral','Espessura mínima global e resistência não verificadas','A superfície STL é uma referência geométrica; não confirma osso ou gengiva sem segmentação validada','O apoio cilíndrico acompanha a superfície geométrica ativa; confirme que ela é osso segmentado antes de usar essa função','Fixador do mini pilar com geometria paramétrica de fundo fechado; medidas e compatibilidade de fabricante não verificadas','Sem validação clínica ou de fabricação']};
  buildReport.boneSurfaceClearanceMm=data.result.boneSurfaceClearanceMm??null;
  buildReport.boneSurfaceClearanceWarning=Boolean(data.result.boneSurfaceClearanceWarning);
@@ -2757,7 +3700,7 @@ worker.onmessage=receiveBuild;worker.onerror=workerError;$('#cancelBuild').oncli
 function download(data,name,type){const url=URL.createObjectURL(new Blob([data],{type}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
 function inputProvenanceEntries(){const entries=(window.protese3D?.getCaseFiles?.()||[]).filter(entry=>entry.kind!=='generated-structure');const dicom=window.exoDicomPersistence?.getArchiveFile?.();if(dicom)entries.unshift({kind:'dicom',file:dicom});return entries;}
 async function attachReproducibility(report){const provenance=await createInputProvenance(inputProvenanceEntries());report.inputProvenance=provenance;report.reproducibility=buildReproducibilityRecord({report,inputProvenance:provenance});}
-async function exportPlateStl({study=false,manufacturing=false}={}){checkPlate();if(!plate||!unitsConfirmed||!buildReport){toast('Gere a prévia da estrutura antes de baixar.');return;}if(signature()!==plateSignature){toast('Os mini pilares ou a barra mudaram. Gere a estrutura novamente antes de exportar.');return;}const gate=manufacturing?syncClinicalReadiness():null;if(manufacturing&&(!gate||!gate.digitalManufacturingEligible)){toast('Exportação para fabricação bloqueada. Conclua os requisitos exibidos no gate digital.');return;}const validated=Boolean(buildReport.clearance?.verified&&!buildReport.clearance?.warning);if(!validated&&!manufacturing){const reason=buildReport.clearance?.reason||'verificação anatômica incompleta';const confirmed=await openSystemConfirm({kicker:'ExoArc · Exportação de estudo',title:'Baixar STL de estudo com aviso?',message:'A estrutura foi gerada, mas ainda há um alerta pendente. O arquivo será marcado como STL de estudo e não deve ser enviado para fabricação sem revisão profissional.',detail:reason,confirmLabel:'Baixar STL de estudo',cancelLabel:'Cancelar'});if(!confirmed)return;}const report=buildReport,stamp=placementStamp(plateSignature,platePlacement.toArray());await attachReproducibility(report);const mesh=new THREE.Mesh(plate.geometry);mesh.position.copy(platePlacement);mesh.updateMatrixWorld(true);const data=new STLExporter().parse(mesh,{binary:true});const buffer=data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);const verification=verifyExportedStl(buffer,{expectedTriangles:report.geometry?.triangles});report.exportVerification=verification;if(!verification.valid){updateSurfaceFitStatus();syncClinicalReadiness();toast('Exportação bloqueada: o STL final não passou na verificação independente.');return;}const digest=await crypto.subtle.digest('SHA-256',buffer);if(!plate||placementStamp(signature(),platePlacement.toArray())!==stamp){toast('A peça mudou. Gere novamente antes de exportar.');return;}const suffix=manufacturing?'fabricacao-candidato':validated?'validado':'estudo-nao-validado';const name=`estrutura-${suffix}-${report.jaw}-mm.stl`;report.export={file:name,sha256:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join(''),bytes:buffer.byteLength,validated:Boolean(validated&&gate?.clinicalReleaseEligible),digitalManufacturingCandidate:Boolean(manufacturing),verification};delete report.exportVerification;updateSurfaceFitStatus();syncClinicalReadiness();download(buffer,name,'model/stl');toast(manufacturing?'STL candidato à fabricação exportado após os gates digitais.':'STL de estudo exportado com aviso.');}
+async function exportPlateStl({study=false,manufacturing=false}={}){checkPlate();if(!plate||!unitsConfirmed||!buildReport){toast('Gere a prévia da estrutura antes de baixar.');return;}if(signature()!==plateSignature){toast('Os mini pilares ou a barra mudaram. Gere a estrutura novamente antes de exportar.');return;}const gate=manufacturing?syncClinicalReadiness():null;if(manufacturing&&!gate?.clinicalReleaseEligible){toast('STL para fabricacao indisponivel: validacao clinica e regularizacao pendentes.');return;}const ack=manufacturingAcknowledgements();if(manufacturing&&!ack.allAccepted){toast('Marque a revisão profissional, a ciência de riscos e os Termos de Uso para baixar o STL de fabricação.');return;}const validated=Boolean(buildReport.clearance?.verified&&!buildReport.clearance?.warning);if(!validated&&!manufacturing){const reason=buildReport.clearance?.reason||'verificação anatômica incompleta';const confirmed=await openSystemConfirm({kicker:'ExoArc · Exportação de estudo',title:'Baixar STL de estudo com aviso?',message:'A estrutura foi gerada, mas ainda há um alerta pendente. O arquivo será marcado como STL de estudo e não deve ser enviado para fabricação sem revisão profissional.',detail:reason,confirmLabel:'Baixar STL de estudo',cancelLabel:'Cancelar'});if(!confirmed)return;}const report=buildReport,stamp=placementStamp(plateSignature,platePlacement.toArray());await attachReproducibility(report);const mesh=new THREE.Mesh(plate.geometry);mesh.position.copy(platePlacement);mesh.updateMatrixWorld(true);const data=new STLExporter().parse(mesh,{binary:true});const buffer=data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength);const verification=verifyExportedStl(buffer,{expectedTriangles:report.geometry?.triangles});report.exportVerification=verification;if(!verification.valid){updateSurfaceFitStatus();syncClinicalReadiness();toast('Exportação bloqueada: o STL final não passou na verificação independente.');return;}const digest=await crypto.subtle.digest('SHA-256',buffer);if(!plate||placementStamp(signature(),platePlacement.toArray())!==stamp){toast('A peça mudou. Gere novamente antes de exportar.');return;}const suffix=manufacturing?'fabricacao':'estudo';const name=`estrutura-${suffix}-${report.jaw}-mm.stl`;report.legalAcknowledgment=manufacturing?{termsVersion:TERMS_OF_USE_VERSION,acceptedAt:new Date().toISOString(),professionalReviewAcknowledged:ack.professionalReview,manufacturingRiskAccepted:ack.riskAccepted,termsOfUseAccepted:ack.termsAccepted,technicalAdvisoriesAtExport:gate?.blockers||[]}:null;report.export={file:name,sha256:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join(''),bytes:buffer.byteLength,validated:Boolean(validated&&gate?.clinicalReleaseEligible),digitalManufacturingCandidate:Boolean(manufacturing),verification};delete report.exportVerification;updateSurfaceFitStatus();syncClinicalReadiness();download(buffer,name,'model/stl');toast(manufacturing?'STL de fabricação exportado sob responsabilidade profissional.':'STL de estudo exportado com aviso.');}
  function surgicalProtocolForReport(report){const jawPins=pins.filter(p=>p.userData.jaw===report.jaw).map(p=>({number:p.userData.number,diameter:p.userData.diameter||2.4,length:p.userData.length,heightOffset:p.userData.heightOffset||0,role:p.userData.role||'fixation'}));return buildSurgicalProtocolHtml({caseName:$('#caseName').textContent,jaw:report.jaw,generatedAt:report.generatedAt,parameters:report.parameters,pins:jawPins,clearance:report.clearance,planningReview:report.planningReview?.items||[],exportInfo:report.export||null});}
 async function exportReviewPackage(){
   checkPlate();
@@ -2776,7 +3719,20 @@ async function exportReviewPackage(){
 $('#exportPlate').onclick=()=>exportPlateStl();
 $('#exportStudyPlate').onclick=()=>exportPlateStl({study:true});
 if($('#exportManufacturingPlate'))$('#exportManufacturingPlate').onclick=()=>exportPlateStl({manufacturing:true});
-if($('#professionalReviewAcknowledged'))$('#professionalReviewAcknowledged').onchange=()=>syncClinicalReadiness();
+for(const id of ['professionalReviewAcknowledged','manufacturingRiskAccepted','termsOfUseAccepted']){
+  if($('#'+id))$('#'+id).onchange=()=>syncClinicalReadiness();
+}
+function setTermsModalOpen(open){
+  const overlay=$('#termsOfUseOverlay');
+  if(!overlay)return;
+  overlay.hidden=!open;
+  if(open)overlay.querySelector('.terms-modal-body')?.focus();
+}
+if($('#openTermsOfUse'))$('#openTermsOfUse').onclick=e=>{e.preventDefault();e.stopPropagation();setTermsModalOpen(true);};
+if($('#closeTermsOfUse'))$('#closeTermsOfUse').onclick=()=>setTermsModalOpen(false);
+if($('#declineTermsOfUse'))$('#declineTermsOfUse').onclick=()=>setTermsModalOpen(false);
+if($('#acceptTermsOfUseBtn'))$('#acceptTermsOfUseBtn').onclick=()=>{if($('#termsOfUseAccepted'))$('#termsOfUseAccepted').checked=true;setTermsModalOpen(false);syncClinicalReadiness();};
+if($('#termsOfUseOverlay'))$('#termsOfUseOverlay').onclick=e=>{if(e.target===$('#termsOfUseOverlay'))setTermsModalOpen(false);};
 $('#exportReport').onclick=()=>{checkPlate();if(buildReport)download(JSON.stringify(buildReport,null,2),'relatorio-geometrico-'+buildReport.jaw+'.json','application/json');};
 if($('#exportProtocol'))$('#exportProtocol').onclick=()=>{checkPlate();if(!buildReport)return;const html=surgicalProtocolForReport(buildReport),url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),win=window.open(url,'_blank','noopener');if(!win)download(html,'ficha-cirurgica-'+buildReport.jaw+'.html','text/html;charset=utf-8');else setTimeout(()=>URL.revokeObjectURL(url),60000);toast('Ficha cirúrgica gerada.');};
 if($('#exportReviewPackage'))$('#exportReviewPackage').onclick=exportReviewPackage;

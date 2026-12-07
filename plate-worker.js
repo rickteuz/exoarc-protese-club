@@ -2,7 +2,9 @@ import {signedSurfaceClearance,alignSurfaceNormalsToPins} from './surface-cleara
 import {computeVertexDistanceMap,MAX_GINGIVA_PENETRATION_MM} from './distance-map.mjs?v=9';
 import * as THREE from './vendor/three/build/three.module.js';
 const revision=new URL(import.meta.url).searchParams.get('rev')||'initial';
-const geometryReady=import(`./plate-geometry.mjs?v=41&rev=${encodeURIComponent(revision)}`);
+const geometryReady=import(`./plate-geometry.mjs?v=48&rev=${encodeURIComponent(revision)}`);
+const superstructureReady=import(`./superstructure-geometry.mjs?v=2&rev=${encodeURIComponent(revision)}`);
+const prosthesisFitReady=import(`./prosthesis-fit.mjs?v=2&rev=${encodeURIComponent(revision)}`);
 let cachedSurface=null,cachedSurfaceRevision=-1;
 let activeRequestId=null;
 function computeWeldedRenderNormals(vertices,indices,fallback){
@@ -41,6 +43,26 @@ self.addEventListener('unhandledrejection',event=>{
 onmessage=async({data})=>{
   activeRequestId=data.id;
   try{
+    if(data.type==='prosthesis-fit'){
+      const {evaluateProsthesisFit}=await prosthesisFitReady;
+      const result=evaluateProsthesisFit(data.input);
+      postMessage({id:data.id,type:'prosthesis-fit',result});
+      return;
+    }
+    if(data.type==='superstructure'){
+      const {generateSuperstructure}=await superstructureReady;
+      const result=await generateSuperstructure(data.input);
+      const renderGeometry=new THREE.BufferGeometry();
+      renderGeometry.setAttribute('position',new THREE.BufferAttribute(result.vertices,3));
+      renderGeometry.setIndex(new THREE.BufferAttribute(result.indices,1));
+      renderGeometry.computeVertexNormals();
+      const analysisNormals=renderGeometry.getAttribute('normal').array;
+      result.renderNormals=computeWeldedRenderNormals(result.vertices,result.indices,analysisNormals);
+      const transfer=[result.vertices.buffer,result.indices.buffer];
+      if(result.renderNormals)transfer.push(result.renderNormals.buffer);
+      postMessage({id:data.id,type:'superstructure',result},transfer);
+      return;
+    }
     if(data.input.surface){cachedSurface=data.input.surface;cachedSurfaceRevision=data.input.surfaceRevision;}
     else if(data.input.surfaceRevision!==cachedSurfaceRevision){if(data.input.hasSurface)throw Error('A superfície de referência mudou. Atualize a prévia novamente.');cachedSurface=null;cachedSurfaceRevision=data.input.surfaceRevision;}
     data.input.surface=cachedSurface;

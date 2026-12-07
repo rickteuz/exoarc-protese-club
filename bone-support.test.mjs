@@ -207,3 +207,49 @@ test('keeps zero gingiva penetration at offset 0 over an undulating ridge with m
   const gumMap = computeVertexDistanceMap(result.vertices, gingiva, [0, 0, 0], null, null, result.gingivaContactExemptions);
   assert.equal(gumMap.counts.contact, 0, `Expected 0 gingiva contact vertices, got ${gumMap.counts.contact}`);
 });
+
+test('keeps zero gingiva penetration for an upright mini pillar on a steep posterior ascending ramp', async () => {
+  const xs = [], zs = [];
+  for (let x = -18; x <= 18; x += 1) xs.push(x);
+  for (let z = -8; z <= 8; z += 1) zs.push(z);
+  // Steep posterior ascending ramp (~35 deg for x > 2) simulating MP 4 -> Screw 6
+  const gumFn = (x, z) => (x > 2 ? (x - 2) * 0.65 : 0) - 0.04 * z * z;
+  const boneFn = (x, z) => gumFn(x, z) - 2.2;
+  const build = (fn) => {
+    const positions = [], normals = [], triangles = [];
+    for (const z of zs) for (const x of xs) {
+      const y = fn(x, z);
+      const dx = (fn(x + 0.05, z) - fn(x - 0.05, z)) / 0.1;
+      const dz = (fn(x, z + 0.05) - fn(x, z - 0.05)) / 0.1;
+      const len = Math.hypot(-dx, 1, -dz);
+      positions.push(x, y, z);
+      normals.push(-dx / len, 1 / len, -dz / len);
+    }
+    const stride = xs.length;
+    for (let zi = 0; zi < zs.length - 1; zi++) for (let xi = 0; xi < xs.length - 1; xi++) {
+      const a = zi * stride + xi, b = a + 1, c = (zi + 1) * stride + xi, d = c + 1;
+      const p = idx => [positions[idx * 3], positions[idx * 3 + 1], positions[idx * 3 + 2]];
+      triangles.push(...p(a), ...p(b), ...p(d), ...p(a), ...p(d), ...p(c));
+    }
+    return { positions: new Float32Array(positions), normals: new Float32Array(normals), triangles: new Float32Array(triangles) };
+  };
+  const gingiva = build(gumFn);
+  const bone = build(boneFn);
+  const result = await generatePlate({
+    points: [
+      { position: [-10, gumFn(-10, 0), 0], normal: [0, 1, 0], role: 'fixation', diameter: 2.4 },
+      { position: [12, gumFn(12, 0), 0], normal: [-0.65 / Math.hypot(0.65, 1), 1 / Math.hypot(0.65, 1), 0], role: 'fixation', diameter: 2.4 }
+    ],
+    miniPillars: [
+      { id: 4, position: [5, gumFn(5, 0), 0], normal: [0, 1, 0], height: 3.35, baseDiameter: 4.8, topDiameter: 4, cupHeightMm: 2.2, cupInnerDiameterMm: 4.9, cupWallThicknessMm: 0.65 }
+    ],
+    width: 4, thickness: 1.5, hole: 3, offset: 0, supportHeight: 0,
+    washerOuter: 5, washerHeight: 0.8, surface: gingiva, boneSurface: bone,
+    surfaceFit: { enabled: true, source: 'gingiva STL' },
+    boneSupport: { enabled: true, clearanceMm: 0.1, innerClearanceMm: 0.15, outerMarginMm: 0.45, mergeMm: 0.05 }
+  });
+  assert.equal(result.components, 1);
+  assert.equal(result.surfaceCrossingPoint, null, 'Upright mini pillar on steep ramp must not cross gingiva');
+  const gumMap = computeVertexDistanceMap(result.vertices, gingiva, [0, 0, 0], null, null, result.gingivaContactExemptions);
+  assert.equal(gumMap.counts.contact, 0, `Expected 0 gingiva contact vertices on ramp, got ${gumMap.counts.contact}`);
+});

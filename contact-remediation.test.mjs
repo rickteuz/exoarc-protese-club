@@ -23,8 +23,8 @@ test('classifies contact under a mini pillar strictly as gingiva (never bone)', 
   assert.equal(plan.surface, 'gingiva');
   assert.match(plan.kicker, /Gengiva · Mini pilar 4/);
   assert.match(plan.title, /Mini pilar 4 tocando a gengiva/);
-  assert.equal(plan.actions[0].type, 'spanVertical');
-  assert.equal(plan.actions[0].spanKey, '5-6');
+  assert.equal(plan.actions[0].type, 'miniPillarLift');
+  assert.equal(plan.actions[0].pillarId, 4);
   assert(plan.actions.some((a) => a.type === 'moveMiniPillar' && a.pillarId === 4));
   assert(plan.actions.some((a) => a.type === 'plateOffset'));
 });

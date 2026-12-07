@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ExoArc · Avisos de uso para estudo</title>
+  <style>
+    :root{color-scheme:dark;--bg:#1c0e0c;--card:#2b1512;--ink:#fff6ef;--muted:#e4c4b4;--accent:#d85a2a;--line:rgba(255,224,210,.18)}
+    *{box-sizing:border-box}
+    body{margin:0;padding:32px 18px 64px;background:radial-gradient(circle at top,#4c1a11 0%,var(--bg) 55%);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.65}
+    main{max-width:820px;margin:0 auto;padding:32px 34px;border:1px solid var(--line);border-radius:18px;background:var(--card);box-shadow:0 24px 60px rgba(0,0,0,.4)}
+    header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding-bottom:18px;margin-bottom:22px;border-bottom:1px solid var(--line)}
+    .kicker{display:block;font-size:11px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+    h1{margin:0;font-size:24px;line-height:1.25}
+    h2{margin:24px 0 8px;font-size:16px;color:#ffd8c5}
+    p,li{font-size:14px;color:var(--muted)}
+    p strong,li strong{color:var(--ink)}
+    ul{padding-left:20px;margin:8px 0 14px}
+    li{margin-bottom:6px}
+    .actions{display:flex;gap:10px;flex-wrap:wrap}
+    button{padding:9px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.06);color:var(--ink);font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+    button:hover{border-color:var(--accent);background:rgba(216,90,42,.2)}
+    footer{margin-top:28px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+    @media print{body{background:#fff;color:#111;padding:0}main{border:0;box-shadow:none;background:#fff;padding:12px}h2,p,li,footer{color:#111}.actions{display:none}}
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <span class="kicker">ExoArc · Aviso informativo (Versão 2026-12-v1)</span>
+        <h1>Avisos de uso para estudo</h1>
+      </div>
+      <div class="actions">
+        <button type="button" onclick="window.print()">Imprimir / Salvar PDF</button>
+        <button type="button" onclick="window.close()">Fechar</button>
+      </div>
+    </header>
+
+    <p><strong>Aviso de uso para estudo:</strong> o ExoArc gera visualizações, medidas e arquivos geométricos para revisão técnica. Não há comprovação de validação clínica ou regularização do software para uso em pacientes nesta versão.</p>
+    <h2>Limites das prévias</h2>
+    <p>Arquivos STL e DICOM podem conter erros de unidade, segmentação, alinhamento e superfície. Medições e verificações automatizadas são parciais e devem ser conferidas por métodos independentes.</p>
+    <h2>Fabricação e uso clínico</h2>
+    <p>O STL de estudo não autoriza a fabricação ou aplicação clínica de uma peça. Antes disso, são necessárias a definição regulatória aplicável, a validação clínica e metrológica, a compatibilidade dos componentes e a validação do processo de fabricação.</p>
+    <p>A revisão por profissional habilitado continua necessária e não substitui essas etapas. Este aviso não afasta responsabilidades legais nem direitos do paciente.</p>
+    <footer>ExoArc · Avisos de uso para estudo · Versão 2026-12-v1</footer>
+  </main>
+</body>
+</html>

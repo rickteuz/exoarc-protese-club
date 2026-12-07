@@ -402,13 +402,22 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       }
       return solid.status()==='NoError'&&!solid.isEmpty()&&solid.volume()>0?{solid,minAxial,maxRadius:rOuter}:null;
     }
-    function roundedCupProfile(baseDiameter,topDiameter,height) {
-      const rb=baseDiameter/2,rt=topDiameter/2,wall=Math.min(.8,rt*.32,rb*.32),floor=Math.min(.8,height*.28);
-      const rim=Math.min(.28,height*.12,(rt-wall)*.32),bottomRound=Math.min(.3,height*.12,rb*.25),innerBottom=Math.max(.12,rb-wall),innerRound=Math.min(.24,(height-floor)*.16,innerBottom*.35);
-      const innerTop=rt-wall,profile=[[0,0],[rb-bottomRound,0]];
+    function roundedCupProfile(baseDiameter,topDiameter,height,{innerDiameter=null,wallThickness=null}={}) {
+      const rb=baseDiameter/2,rt=topDiameter/2;
+      const requestedWall=Number.isFinite(Number(wallThickness))&&Number(wallThickness)>0?Number(wallThickness):null;
+      const requestedInner=Number.isFinite(Number(innerDiameter))&&Number(innerDiameter)>0?Number(innerDiameter)/2:null;
+      const outerR=requestedInner&&requestedWall?Math.max(rb,requestedInner+requestedWall):rb;
+      const outerTopR=requestedInner&&requestedWall?Math.max(rt,requestedInner+requestedWall):rt;
+      const wall=requestedWall?Math.min(requestedWall,outerTopR*.45,outerR*.45):Math.min(.8,outerTopR*.32,outerR*.32);
+      const floor=Math.min(.8,height*.28);
+      const rim=Math.min(.28,height*.12,(outerTopR-wall)*.32),bottomRound=Math.min(.3,height*.12,outerR*.25);
+      const innerBottom=requestedInner?Math.max(.12,Math.min(requestedInner,outerR-.25)):Math.max(.12,outerR-wall);
+      const innerTop=requestedInner?Math.max(.12,Math.min(requestedInner,outerTopR-.25)):Math.max(.12,outerTopR-wall);
+      const innerRound=Math.min(.24,(height-floor)*.16,innerBottom*.35);
+      const profile=[[0,0],[outerR-bottomRound,0]];
       const arc=(cr,cz,r,start,end,steps=6)=>{for(let j=1;j<=steps;j++){const a=start+(end-start)*j/steps;profile.push([cr+r*Math.cos(a),cz+r*Math.sin(a)]);}};
-      arc(rb-bottomRound,bottomRound,bottomRound,-Math.PI/2,0);
-      profile.push([rt,height-rim]);arc(rt-rim,height-rim,rim,0,Math.PI/2);
+      arc(outerR-bottomRound,bottomRound,bottomRound,-Math.PI/2,0);
+      profile.push([outerTopR,height-rim]);arc(outerTopR-rim,height-rim,rim,0,Math.PI/2);
       profile.push([innerTop+rim,height]);arc(innerTop+rim,height-rim,rim,Math.PI/2,Math.PI);
       profile.push([innerBottom,floor+innerRound]);
       arc(innerBottom-innerRound,floor+innerRound,innerRound,0,-Math.PI/2);
@@ -509,10 +518,12 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       const startBlend=Math.min(washerR*.90,(to-from)*.28);
       const endBlend=Math.max(startBlend+.4,Math.min((to-from)*.46,washerR+2.0));
       const pinBlend=THREE.MathUtils.smootherstep(distFromPin,startBlend,endBlend);
-      // Keep a full washer-sized safety zone untouched.  The ring has lateral
-      // extent, so fading only by the centreline distance still lets a nearby
-      // frame deform the outer rim of the washer.
-      const verticalBlend=THREE.MathUtils.smootherstep(distFromPin,washerR*2,endBlend+3);
+      // Keep a full washer-sized safety zone untouched while fading vertical
+      // adjustments smoothly across the span so short spans never form a sharp bump.
+      const spanLen=Math.max(1e-3,to-from);
+      const vStart=Math.min(washerR*1.15,spanLen*.22);
+      const vEnd=Math.max(vStart+1.2,Math.min(spanLen*.48,washerR*2.0+2.5));
+      const verticalBlend=THREE.MathUtils.smootherstep(distFromPin,vStart,vEnd);
       return {...f,offset:frameOffset,pinBlend,verticalBlend,smoothElev:baseline*pinBlend};
     });
     for(const frame of frames){
@@ -530,6 +541,7 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
     const clearSeatSq=clearSeatRadius*clearSeatRadius;
     const nearBore=(pt)=>{
       for(let i=0;i<anchorSurface.length;i++){
+        if(points[i].role==='miniPillar')continue;
         const d=pt.clone().sub(anchorSurface[i].point);
         const axial=d.dot(anchorNormals[i]);
         if(d.lengthSq()-axial*axial<clearSeatSq)return true;
@@ -896,7 +908,8 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       const normal=anchorNormals[i];
       const connector=points[i].prostheticConnector;
       const isMiniPillar=points[i].role==='miniPillar';
-      pos=pos.clone().addScaledVector(normal,seatLifts[i]);
+      const explicitPillarLift=isMiniPillar&&Number.isFinite(Number(points[i].liftMm))?Math.max(0,Math.min(4,Number(points[i].liftMm))):0;
+      pos=pos.clone().addScaledVector(normal,seatLifts[i]+explicitPillarLift);
       let seat=revolvedProfile(pos.clone().addScaledVector(normal,h/2),normal,seatProfile(h,seatBaseRadius,connector?connector.baseDiameter/2+.25:0));
       recordStage(`assento ${i+1} antes do alívio`,seat);
       if(!surfaceCount&&h===0&&washerEnabled&&disks.length){
@@ -949,14 +962,16 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
         const base=anchorSurface[i].point,[u,v]=sectionAxes(normal);
         const cutR=Math.max(anchorRadius,washerEnabled?washerOuter/2:0)+.35;
         const gridN=25, step=(cutR*2)/(gridN-1), cutterReach=Math.max(10,width*2);
-        const seatCeiling=pinOff+thickness+(washerEnabled?washerHeight-washerEmbed:0)-Math.max(.20,thickness*.14);
+        const seatCeiling=isMiniPillar
+          ?pinOff+thickness+3.5
+          :pinOff+thickness+(washerEnabled?washerHeight-washerEmbed:0)-Math.max(.20,thickness*.14);
         let maxNeed=-Infinity;
         const rawGrid=Array.from({length:gridN},(_,iy)=>Array.from({length:gridN},(_,ix)=>{
           const gx=-cutR+ix*step, gy=-cutR+iy*step;
           const probe=base.clone().addScaledVector(u,gx).addScaledVector(v,gy);
-          const hit=projectTriangle?projectTriangle.alongNormal(probe,normal,cutterReach):nearestSurface(probe,normal);
+          const hit=projectTriangle?(projectTriangle.alongNormal(probe,normal,cutterReach)??projectTriangle(probe,normal)):nearestSurface(probe,normal);
           if(!hit)return pinOff-1;
-          const axial=hit.point.clone().sub(probe).dot(normal)+pinOff;
+          const axial=hit.point.clone().sub(probe).dot(normal)+pinOff+(isMiniPillar?.04:0);
           const clamped=Math.min(axial,seatCeiling);
           if(clamped>maxNeed)maxNeed=clamped;
           return clamped;
@@ -1021,13 +1036,100 @@ async function buildPlate({points,miniPillars=[],width,thickness,hole,offset,sup
       bodies.push(seat);
       const seatCenter=pos.clone().addScaledVector(normal,top);
       if(isMiniPillar){
-        // The bar carries a short receiving cup. The separate mini-pillar body
-        // is visualized by the editor and is deliberately excluded from this STL.
-        const pillar=points[i],cupHeight=Math.min(1.1,Math.max(.65,pillar.height*.28)),embed=Math.min(.45,thickness*.3);
-        const cupProfile=roundedCupProfile(pillar.baseDiameter,pillar.topDiameter,cupHeight+embed).map(([r,z])=>[r,z-(cupHeight+embed)/2]);
-        const cupBottom=seatCenter.clone().addScaledVector(normal,-embed);
-        bodies.push(revolvedProfile(cupBottom.addScaledVector(normal,(cupHeight+embed)/2),normal,cupProfile));
-        miniPillarSeats.push({id:pillar.id,position:seatCenter.toArray().map((value,j)=>value+shift[j]),anchorPosition:anchorSurface[i].point.toArray().map((value,j)=>value+shift[j]),normal:normal.toArray()});
+        // The bar carries a coaxial hollow receiving cup ("panelinha") sized
+        // for the prefabricated mini-pillar, aligned cleanly with the seat
+        // axis. On steep ascending ramps (like posterior mandible), sample
+        // the gingiva around the outer cup perimeter so the cup rim rises
+        // clear of the mucosa while its sculpted pedestal stays seated on the bar.
+        const pillar=points[i];
+        const requestedCupH=Number(pillar.cupHeightMm);
+        const cupHeight=Number.isFinite(requestedCupH)&&requestedCupH>=.4?Math.min(6,requestedCupH):Math.min(1.5,Math.max(.85,pillar.height*.32));
+        const embed=Math.min(.45,thickness*.30);
+        const cupOpts=(Number.isFinite(Number(pillar.cupInnerDiameterMm))&&Number.isFinite(Number(pillar.cupWallThicknessMm)))
+          ?{innerDiameter:Number(pillar.cupInnerDiameterMm),wallThickness:Number(pillar.cupWallThicknessMm)}
+          :{};
+        const outerR=cupOpts.innerDiameter&&cupOpts.wallThickness
+          ?Math.max(pillar.baseDiameter/2,cupOpts.innerDiameter/2+cupOpts.wallThickness)
+          :pillar.baseDiameter/2;
+        let rampLift=0;
+        if(surfaceCount&&projectTriangle){
+          const [uAx,vAx]=sectionAxes(normal);
+          const pinOff=Math.max(anchorOffsets[i],surfaceSeatMarginMm);
+          const cupBottomNominal=seatCenter.clone().addScaledVector(normal,-embed);
+          const reachRim=Math.max(10,width*2);
+          for(let a=0;a<24;a++){
+            const ang=(2*Math.PI*a)/24;
+            for(const rFrac of [.65,.90,1.06]){
+              const probe=cupBottomNominal.clone().addScaledVector(uAx,Math.cos(ang)*outerR*rFrac).addScaledVector(vAx,Math.sin(ang)*outerR*rFrac);
+              const hit=projectTriangle.alongNormal(probe,normal,reachRim)??projectTriangle(probe,normal);
+              if(hit){
+                const clearance=probe.clone().sub(hit.point).dot(normal);
+                if(clearance<pinOff+.08){
+                  rampLift=Math.max(rampLift,Math.min(3.5,(pinOff+.08)-clearance));
+                }
+              }
+              const near=projectTriangle(probe,normal);
+              if(near&&near.distance<1.5){
+                const signed=probe.clone().sub(near.point).dot(near.normal);
+                const cosA=near.normal.dot(normal);
+                if(signed<pinOff+.06&&cosA>.35){
+                  rampLift=Math.max(rampLift,Math.min(3.5,(pinOff+.06-signed)/cosA));
+                }
+              }
+            }
+          }
+        }
+        const liftedSeatCenter=seatCenter.clone().addScaledVector(normal,rampLift);
+        const cupProfile=roundedCupProfile(pillar.baseDiameter,pillar.topDiameter,cupHeight+embed,cupOpts).map(([r,z])=>[r,z-(cupHeight+embed)/2]);
+        const cupBottom=liftedSeatCenter.clone().addScaledVector(normal,-embed);
+        const cupSolid=revolvedProfile(cupBottom.clone().addScaledVector(normal,(cupHeight+embed)/2),normal,cupProfile);
+        bodies.push(cupSolid);
+        if(rampLift>.05){
+          // Pedestal connecting the lifted cup cleanly down into the bar seat
+          // without extending below the gingival floor.
+          const pedBottom=seatCenter.clone().addScaledVector(normal,-Math.min(.3,thickness*.25));
+          const pedTop=cupBottom.clone().addScaledVector(normal,.25);
+          const pedH=Math.max(.3,pedTop.clone().sub(pedBottom).dot(normal));
+          const pedR=Math.min(seatBaseRadius,outerR*.78);
+          const pedCenter=pedBottom.clone().addScaledVector(normal,pedH/2);
+          let ped=revolvedProfile(pedCenter,normal,roundedProfile(pedR,pedH,Math.min(.22,pedH*.25)));
+          if(surfaceCount&&projectTriangle){
+            // Trim pedestal bottom against gingiva too so it never crosses mucosa
+            const base=anchorSurface[i].point,[uAx,vAx]=sectionAxes(normal);
+            const pinOff=Math.max(anchorOffsets[i],surfaceSeatMarginMm);
+            const cutR=pedR+.35,gridN=17,step=(cutR*2)/(gridN-1),reachRim=Math.max(10,width*2);
+            const cVerts=new Float32Array(gridN*gridN*2*3);
+            const floorH=pinOff-4;
+            const putV=(idx,gx,gy,gz)=>{const wp=base.clone().addScaledVector(uAx,gx).addScaledVector(vAx,gy).addScaledVector(normal,gz);cVerts[idx*3]=wp.x;cVerts[idx*3+1]=wp.y;cVerts[idx*3+2]=wp.z;};
+            for(let iy=0;iy<gridN;iy++)for(let ix=0;ix<gridN;ix++){
+              const gx=-cutR+ix*step,gy=-cutR+iy*step,probe=base.clone().addScaledVector(uAx,gx).addScaledVector(vAx,gy);
+              const hit=projectTriangle.alongNormal(probe,normal,reachRim);
+              const gz=hit?hit.point.clone().sub(probe).dot(normal)+pinOff+.03:pinOff-1;
+              const flat=iy*gridN+ix;
+              putV(flat,gx,gy,gz);putV(gridN*gridN+flat,gx,gy,floorH);
+            }
+            const cTris=[],botOff=gridN*gridN;
+            for(let iy=0;iy<gridN-1;iy++)for(let ix=0;ix<gridN-1;ix++){
+              const t0=iy*gridN+ix,t1=t0+1,t2=t0+gridN,t3=t2+1;
+              cTris.push(t0,t1,t3,t0,t3,t2);
+              const b0=botOff+t0,b1=botOff+t1,b2=botOff+t2,b3=botOff+t3;
+              cTris.push(b0,b3,b1,b0,b2,b3);
+            }
+            const pushQ=(a0,a1,b0,b1)=>{cTris.push(a0,b0,b1,a0,b1,a1);};
+            for(let ix=0;ix<gridN-1;ix++){pushQ(ix,ix+1,botOff+ix,botOff+ix+1);const rt=(gridN-1)*gridN+ix;pushQ(rt+1,rt,botOff+rt+1,botOff+rt);}
+            for(let iy=0;iy<gridN-1;iy++){const l=iy*gridN,r=l+gridN-1;pushQ(l+gridN,l,botOff+l+gridN,botOff+l);pushQ(r,r+gridN,botOff+r,botOff+r+gridN);}
+            const cutS=keep(new Manifold(new Mesh({numProp:3,vertProperties:cVerts,triVerts:new Uint32Array(cTris)})));
+            if(cutS.status()==='NoError'&&!cutS.isEmpty()){
+              const trimmed=keep(ped.subtract(cutS));
+              if(trimmed.status()==='NoError'&&!trimmed.isEmpty()){const ps=trimmed.decompose();ps.forEach(keep);ped=ps.reduce((b,c)=>c.volume()>b.volume()?c:b,ps[0]);}
+            }
+          }
+          bodies.push(ped);
+        }
+        const cupFloor=Math.min(.8,(cupHeight+embed)*.28);
+        const seatInsideCup=cupBottom.clone().addScaledVector(normal,cupFloor);
+        const cupTop=liftedSeatCenter.clone().addScaledVector(normal,cupHeight);
+        miniPillarSeats.push({id:pillar.id,position:seatInsideCup.toArray().map((value,j)=>value+shift[j]),cupTopPosition:cupTop.toArray().map((value,j)=>value+shift[j]),anchorPosition:anchorSurface[i].point.toArray().map((value,j)=>value+shift[j]),normal:normal.toArray()});
       }else{
         let supportMeta=null;
         if(boneSupportInput.enabled&&surfaceCount&&points[i].role==='fixation'){

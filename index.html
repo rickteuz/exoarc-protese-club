@@ -21,7 +21,7 @@
   </script>
   <script src="./theme.js?v=2"></script>
     <link rel="stylesheet" href="./dicom-view.css?v=81">
-  <link rel="stylesheet" href="./styles.css?v=78">
+  <link rel="stylesheet" href="./styles.css?v=87">
 </head>
 <body>
 <div class="app-shell">
@@ -127,6 +127,7 @@
           <button class="tool" data-tool="rotate" aria-label="Inclinar" title="Inclinar"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M19.2 8.4A8 8 0 1 0 20 13.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><polygon points="20.4,4.2 15.6,7.4 20.6,9.4" fill="currentColor"/></svg><span class="sr-only">Inclinar</span></button>
           <button type="button" class="tool" id="dicomSelectionQuick" hidden aria-pressed="false" aria-label="Selecionar camadas DICOM e STL" title="Selecionar camadas DICOM e STL"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8.5" y="8.5" width="7" height="7" rx="1.4" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 9V5.8A1.3 1.3 0 0 1 5.8 4.5H9M15 4.5h3.2a1.3 1.3 0 0 1 1.3 1.3V9M4.5 15v3.2a1.3 1.3 0 0 0 1.3 1.3H9M15 19.5h3.2a1.3 1.3 0 0 0 1.3-1.3V15" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg><span class="sr-only">Selecionar camadas</span></button>
           <button type="button" class="tool" data-tool="ruler" aria-pressed="false" aria-label="Régua" title="Régua"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.2 15.6 15.6 4.2a1.4 1.4 0 0 1 2 0l2.2 2.2a1.4 1.4 0 0 1 0 2L8.4 19.8a1.4 1.4 0 0 1-2 0l-2.2-2.2a1.4 1.4 0 0 1 0-2Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M13.5 6.3 15.3 8.1M10.8 9l2.4 2.4M8.1 11.7l1.8 1.8M5.8 14l2.2 2.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><span class="sr-only">Régua</span></button>
+          <button type="button" class="tool" id="diameterToolBtn" data-tool="diameter" aria-pressed="false" aria-label="Medir diâmetro (Ø)" title="Medir diâmetro (Ø) ao passar o mouse"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.65"/><path d="M5.5 18.5 18.5 5.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><path d="M15.2 5.5h3.3v3.3M8.8 18.5H5.5v-3.3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr-only">Medir diâmetro</span></button>
           <button type="button" class="tool tool-delete" id="deleteSelectedTool" hidden aria-label="Excluir componente selecionado" title="Excluir componente selecionado"><svg class="tool-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6.4 7.5h11.2l-.9 11.4a1.8 1.8 0 0 1-1.8 1.6H9.1a1.8 1.8 0 0 1-1.8-1.6L6.4 7.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M4.5 7.5h15M9.5 7.5V5.2a1.2 1.2 0 0 1 1.2-1.2h2.6a1.2 1.2 0 0 1 1.2 1.2v2.3M10.2 11.5v5.2M13.8 11.5v5.2" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg><span class="sr-only">Excluir componente selecionado</span></button>
         </div>
         <div class="floating-pills" aria-label="Atalhos de visualização">
@@ -277,6 +278,11 @@
         <small id="gingivaHoverReadoutSource">Gengiva externa → superfície interna</small>
         <small>Linha amarela = trajeto medido</small>
       </div>
+      <div class="diameter-readout" id="diameterReadout" hidden aria-live="polite">
+        <span id="diameterReadoutPart">Medidor de diâmetro</span>
+        <strong id="diameterReadoutValue">Ø — mm</strong>
+        <small id="diameterReadoutDetail">Passe o mouse em uma parte circular</small>
+      </div>
 
       <div class="viewport-footer">
         <div id="viewportFooterControls" class="viewport-footer-controls">
@@ -337,45 +343,111 @@
       <div class="inspector-scroll">
         <section id="structureView" role="tabpanel" aria-labelledby="structureTab"></section>
         <section id="pinsView" role="tabpanel" aria-labelledby="pinsTab" hidden>
-          <div class="inspector-section-head"><h2>Parafusos e pontos</h2><p>Selecione um parafuso ou clique na superfície para adicionar.</p></div>
+          <div class="inspector-section-head compact"><h2>Parafusos e Mini Pilares</h2></div>
           <section id="selectedComponentActions" class="selected-component-actions" hidden aria-live="polite">
-            <div class="selected-component-copy"><span>Componente selecionado</span><strong id="selectedComponentLabel">—</strong></div>
-            <button id="deleteSelectedComponent" type="button" class="danger-button">Excluir componente</button>
+            <div class="selected-component-copy"><span>Selecionado</span><strong id="selectedComponentLabel">—</strong></div>
+            <button id="deleteSelectedComponent" type="button" class="danger-button">Excluir</button>
           </section>
-          <button id="quickInsertPin" class="secondary-button full-button">Inserir parafuso na arcada</button>
-          <label class="field-row screw-insert-preset-row"><span>Modelo para novos parafusos</span><select id="screwInsertPreset" aria-label="Modelo de parafuso para novos parafusos"><option value="catalog:2424034">2424034 · H12 mm</option></select></label>
-          <p class="help">A escolha vale para os próximos parafusos inseridos. O padrão continua sendo 2424034, 2,4 mm × 12 mm.</p>
-          <section class="mini-pillar-editor" aria-label="Mini pilares na anatomia">
-            <h3>Mini pilares</h3>
-            <p class="help">Posicione os parafusos e os mini pilares diretamente na anatomia. Confira cada peça no 3D; depois gere a estrutura, que seguirá todos os pontos marcados.</p>
-            <button id="quickInsertMiniPillar" type="button" class="secondary-button full-button">Posicionar mini pilar na anatomia</button>
-            <div id="miniPillarList" class="pin-list" aria-live="polite"></div>
-            <div id="miniPillarFields" hidden>
+
+          <div class="visual-insert-grid">
+            <button id="quickInsertPin" type="button" class="visual-insert-card is-screw">
+              <span class="visual-insert-icon" aria-hidden="true">
+                <svg viewBox="0 0 28 28" fill="none"><path d="M10 4h8l2 3.5-3.2 2.5v11.5L14 25l-2.8-3.5V10L8 7.5 10 4Z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M11.2 13h5.6M11.2 16.5h5.6M11.6 20h4.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              </span>
+              <strong>+ Parafuso</strong>
+              <small>Inserir na arcada</small>
+            </button>
+            <button id="quickInsertMiniPillar" type="button" class="visual-insert-card is-pillar">
+              <span class="visual-insert-icon" aria-hidden="true">
+                <svg viewBox="0 0 28 28" fill="none"><path d="M11 4.5h6l1.8 6.5H9.2L11 4.5Z" fill="currentColor" fill-opacity=".26" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><rect x="7" y="11" width="14" height="3.8" rx="1.4" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.5"/><path d="M11.2 14.8h5.6v3h-5.6Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="17.8" width="10" height="5" rx="1.2" fill="currentColor" fill-opacity=".24" stroke="currentColor" stroke-width="1.5"/></svg>
+              </span>
+              <strong>+ Mini pilar</strong>
+              <small>Marcar na anatomia</small>
+            </button>
+          </div>
+
+          <label class="field-row screw-insert-preset-row visual-compact-select" title="A escolha vale para os próximos parafusos inseridos (padrão 2424034 · 2,4 × 12 mm).">
+            <span>Catálogo padrão</span>
+            <select id="screwInsertPreset" aria-label="Modelo de parafuso para novos parafusos"><option value="catalog:2424034">2424034 · H12 mm</option></select>
+          </label>
+
+          <section class="mini-pillar-editor visual-section-card" aria-label="Mini pilares na anatomia">
+            <div class="visual-section-title">
+              <h3>Mini pilares &amp; Canecas</h3>
+              <span class="visual-pill-tag">Prata</span>
+            </div>
+            <div class="visual-toggle-grid">
+              <label class="visual-toggle-tile" title="Mostrar ou ocultar os mini pilares dentro das canequinhas">
+                <input id="miniPillarShowToggle" type="checkbox" checked>
+                <span class="tile-body">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9.5 4h5l1.5 5H8l1.5-5Z" fill="currentColor" fill-opacity=".24" stroke="currentColor" stroke-width="1.5"/><rect x="6.5" y="9" width="11" height="3.2" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 14h9v4a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v-4Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.5"/></svg>
+                  <strong>Mini pilares</strong>
+                  <small>Ver nas canecas</small>
+                </span>
+              </label>
+              <label class="visual-toggle-tile" title="Mostrar ou ocultar os TiBases de encaixe superior">
+                <input id="showTiBasesToggle" type="checkbox">
+                <span class="tile-body">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.5 5h7v7l2.5 6H6l2.5-6V5Z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 18h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  <strong>TiBases</strong>
+                  <small>Encaixe superior</small>
+                </span>
+              </label>
+              <label class="visual-toggle-tile" title="Manter todas as canecas paralelas apontando para cima no eixo oclusal">
+                <input id="miniPillarUprightToggle" type="checkbox" checked>
+                <span class="tile-body">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 19V5m0 0-3.5 3.5M12 5l3.5 3.5M5 19h14" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <strong>Canecas retas</strong>
+                  <small>Eixo vertical ↑</small>
+                </span>
+              </label>
+              <label class="visual-toggle-tile" title="Copinho padrão com cavidade interna Ø 4,9 mm e parede de 0,65 mm">
+                <input id="miniPillarCupStandard" type="checkbox" checked>
+                <span class="tile-body">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/></svg>
+                  <strong>Copinho Ø4,9</strong>
+                  <small>Parede 0,65 mm</small>
+                </span>
+              </label>
+            </div>
+            <div class="mini-pillar-cup-height">
+              <label for="miniPillarCupHeight"><span>↕ Altura do copo</span><span class="input-with-unit"><input id="miniPillarCupHeight" type="number" min="0.6" max="4.5" step="0.1" value="2.2"><em>mm</em></span></label>
+              <input id="miniPillarCupHeightRange" aria-label="Ajustar altura do copo do mini pilar" type="range" min="0.6" max="4.5" step="0.1" value="2.2">
+            </div>
+            <div id="miniPillarList" class="pin-list visual-chip-list is-pillar-list" aria-live="polite"></div>
+            <div id="miniPillarFields" class="visual-subeditor" hidden>
               <strong id="miniPillarSelection">Mini pilar</strong>
-              <div class="pair-fields">
-                <label>Altura <span class="input-with-unit"><input id="miniPillarHeight" type="number" min="0.5" max="12" step="0.1" value="3"><em>mm</em></span></label>
-                <label>Diâmetro da base <span class="input-with-unit"><input id="miniPillarBase" type="number" min="3.4" max="16" step="0.1" value="4.8"><em>mm</em></span></label>
-                <label>Diâmetro da borda <span class="input-with-unit"><input id="miniPillarTop" type="number" min="3.4" max="16" step="0.1" value="4"><em>mm</em></span></label>
+              <div class="triple-fields">
+                <label>Altura <span class="input-with-unit"><input id="miniPillarHeight" type="number" min="0.5" max="12" step="0.1" value="3.35"><em>mm</em></span></label>
+                <label>Ø Base <span class="input-with-unit"><input id="miniPillarBase" type="number" min="3.4" max="16" step="0.1" value="4.8"><em>mm</em></span></label>
+                <label>Ø Borda <span class="input-with-unit"><input id="miniPillarTop" type="number" min="3.4" max="16" step="0.1" value="4"><em>mm</em></span></label>
               </div>
-              <p class="help">Com o mini pilar selecionado, use <strong>Mover na arcada</strong> ou <strong>Inclinar</strong> na barra de ferramentas superior. A estrutura fica pendente até você gerar novamente.</p>
-              <button id="repositionMiniPillar" type="button" class="secondary-button">Reposicionar na anatomia</button>
-              <button id="rotateMiniPillar" type="button" class="secondary-button">Girar mini pilar no 3D</button>
-              <button id="removeMiniPillar" type="button" class="danger-button full-button">Excluir mini pilar selecionado</button>
-              <p class="help">Dimensões da prévia paramétrica: confirme com o desenho técnico antes de fabricar.</p>
+              <div class="visual-action-row">
+                <button id="repositionMiniPillar" type="button" class="secondary-button">✥ Mover</button>
+                <button id="rotateMiniPillar" type="button" class="secondary-button">↻ Girar</button>
+                <button id="removeMiniPillar" type="button" class="danger-button">✕ Excluir</button>
+              </div>
             </div>
           </section>
-          <div id="pinList" class="pin-list"></div>
-          <section class="pin-editor">
-            <h3 id="selectionTitle">Selecione um pino</h3>
-            <div class="pair-fields">
-              <label>Diâmetro <span class="input-with-unit"><input aria-label="Diâmetro do pino" id="diameterInput" type="number" min="1.2" max="5" step="0.1" value="2.4" disabled><em>mm</em></span></label>
-              <label>Comprimento <span class="input-with-unit"><input aria-label="Comprimento do pino" id="lengthInput" type="number" min="4" max="40" step="0.1" value="12" disabled><em>mm</em></span></label>
+
+          <section class="visual-section-card" aria-label="Lista de parafusos">
+            <div class="visual-section-title">
+              <h3>Parafusos na arcada</h3>
+              <span class="visual-pill-tag is-blue">Azul</span>
             </div>
-            <label class="field-row screw-preset-row"><span>Parafuso · catálogo</span><select id="screwPreset" disabled><option value="custom">Personalizado</option></select></label>
-            <p class="help">Padrão atual: 2424034 · 2,4 mm × 12 mm. O catálogo também oferece H6, H8 e H10; a medida selecionada é aplicada à geometria exibida no 3D.</p>
+            <div id="pinList" class="pin-list visual-chip-list is-screw-list"></div>
+          </section>
+
+          <section class="pin-editor visual-section-card">
+            <h3 id="selectionTitle">Selecione um parafuso</h3>
+            <div class="pair-fields">
+              <label>Ø Diâmetro <span class="input-with-unit"><input aria-label="Diâmetro do pino" id="diameterInput" type="number" min="1.2" max="5" step="0.1" value="2.4" disabled><em>mm</em></span></label>
+              <label>↕ Comprimento <span class="input-with-unit"><input aria-label="Comprimento do pino" id="lengthInput" type="number" min="4" max="40" step="0.1" value="12" disabled><em>mm</em></span></label>
+            </div>
+            <label class="field-row screw-preset-row" title="Padrão 2424034 · 2,4 × 12 mm. Catálogo H6, H8, H10 e H12."><span>Catálogo</span><select id="screwPreset" disabled><option value="custom">Personalizado</option></select></label>
             <div class="prosthetic-connector-editor">
               <button id="toggleConnector" type="button" class="secondary-button full-button" hidden disabled>Remover fixador antigo deste parafuso</button>
-              <p class="help" id="legacyConnectorHelp" hidden>Fixador antigo preso ao parafuso selecionado. Remova-o para usar mini pilares independentes na barra.</p>
+              <p class="help" id="legacyConnectorHelp" hidden>Fixador antigo preso ao parafuso selecionado.</p>
               <div id="connectorFields" class="pair-fields" hidden>
                 <label>Altura do colar <span class="input-with-unit"><input id="connectorHeight" type="number" min="0.5" max="12" step="0.1" value="3" disabled><em>mm</em></span></label>
                 <label>Diâmetro da base <span class="input-with-unit"><input id="connectorBaseDiameter" type="number" min="3.4" max="16" step="0.1" value="6" disabled><em>mm</em></span></label>
@@ -385,13 +457,12 @@
                 <label>Furo central informado <span class="input-with-unit"><input id="connectorCentralBore" type="number" min="0.1" max="16" step="0.1" value="2.5" disabled><em>mm</em></span></label>
                 <label>Espessura da parede <select id="connectorWallThickness" disabled><option value="1.5">1,5 mm</option><option value="2">2,0 mm</option><option value="2.5">2,5 mm</option></select></label>
               </div>
-              <p id="connectorFitNote" class="help" hidden>Contrato paramétrico da caneca/cabeça do mini pilar. Os 5 mm estão registrados como circunferência; com furo de 2,5 mm isso gera diâmetro externo calculado de 1,59 mm. A prévia continua sendo gerada com este aviso para revisão no desenho original/CAD.</p>
-              <p id="connectorSpecStatus" class="help" hidden>As medidas dimensionais aparecem quando o mini pilar é adicionado.</p>
+              <p id="connectorFitNote" class="help" hidden>Contrato paramétrico da caneca/cabeça do mini pilar.</p>
+              <p id="connectorSpecStatus" class="help" hidden></p>
             </div>
-            <p class="help">Selecione uma medida de catálogo ou mantenha Personalizado para outro diâmetro/comprimento.</p>
-            <div class="section-label">Posição na arcada · passo tátil 0,1 mm</div>
+            <div class="section-label">Posição (mm)</div>
             <div class="nudge-grid">
-              <div class="nudge-axis">
+              <div class="nudge-axis axis-x">
                 <span>X</span>
                 <div class="nudge-row">
                   <button type="button" class="nudge-btn" data-nudge-pin="x:-0.1" aria-label="Diminuir X em 0,1 mm" disabled>−</button>
@@ -399,7 +470,7 @@
                   <button type="button" class="nudge-btn" data-nudge-pin="x:0.1" aria-label="Aumentar X em 0,1 mm" disabled>+</button>
                 </div>
               </div>
-              <div class="nudge-axis">
+              <div class="nudge-axis axis-y">
                 <span>Y</span>
                 <div class="nudge-row">
                   <button type="button" class="nudge-btn" data-nudge-pin="y:-0.1" aria-label="Diminuir Y em 0,1 mm" disabled>−</button>
@@ -407,7 +478,7 @@
                   <button type="button" class="nudge-btn" data-nudge-pin="y:0.1" aria-label="Aumentar Y em 0,1 mm" disabled>+</button>
                 </div>
               </div>
-              <div class="nudge-axis">
+              <div class="nudge-axis axis-z">
                 <span>Z</span>
                 <div class="nudge-row">
                   <button type="button" class="nudge-btn" data-nudge-pin="z:-0.1" aria-label="Diminuir Z em 0,1 mm" disabled>−</button>
@@ -416,9 +487,9 @@
                 </div>
               </div>
             </div>
-            <div class="section-label">Inclinação · graus (passo 1°)</div>
+            <div class="section-label">Inclinação (°)</div>
             <div class="nudge-grid">
-              <div class="nudge-axis">
+              <div class="nudge-axis axis-x">
                 <span>X°</span>
                 <div class="nudge-row">
                   <button type="button" class="nudge-btn" data-nudge-rot="x:-1" aria-label="Inclinar X -1 grau" disabled>−</button>
@@ -426,7 +497,7 @@
                   <button type="button" class="nudge-btn" data-nudge-rot="x:1" aria-label="Inclinar X +1 grau" disabled>+</button>
                 </div>
               </div>
-              <div class="nudge-axis">
+              <div class="nudge-axis axis-y">
                 <span>Y°</span>
                 <div class="nudge-row">
                   <button type="button" class="nudge-btn" data-nudge-rot="y:-1" aria-label="Inclinar Y -1 grau" disabled>−</button>
@@ -434,7 +505,7 @@
                   <button type="button" class="nudge-btn" data-nudge-rot="y:1" aria-label="Inclinar Y +1 grau" disabled>+</button>
                 </div>
               </div>
-              <div class="nudge-axis">
+              <div class="nudge-axis axis-z">
                 <span>Z°</span>
                 <div class="nudge-row">
                   <button type="button" class="nudge-btn" data-nudge-rot="z:-1" aria-label="Inclinar Z -1 grau" disabled>−</button>
@@ -443,25 +514,33 @@
                 </div>
               </div>
             </div>
-            <div class="height-control"><div class="section-label">Altura do pino</div><p class="help">Suba ou desça ao longo do eixo do pino. 0 mm mantém a superfície.</p><div class="height-actions"><button id="heightDown" type="button" aria-label="Descer pino" disabled>−</button><label class="input-with-unit"><input id="heightInput" aria-label="Altura do pino em milímetros" type="number" min="-10" max="10" step="0.1" value="0" disabled><em>mm</em></label><button id="heightUp" type="button" aria-label="Subir pino" disabled>+</button></div><input id="heightRange" aria-label="Mover pino para cima ou para baixo" type="range" min="-10" max="10" step="0.1" value="0" disabled><div class="range-ends"><span>−10 mm</span><span>0</span><span>+10 mm</span></div></div>
-            <label class="simple-toggle"><input id="alignSurface" type="checkbox"><span>Alinhar ao mudar de superfície</span></label>
-            <label class="field-row">Passo dos eixos <select id="moveStep"><option value="0">Livre</option><option value=".1" selected>0,1 mm</option><option value=".01">0,01 mm</option><option value=".001">0,001 mm</option></select></label>
-            <p class="help">As casas decimais não certificam a precisão do modelo.</p>
-            <div class="field-row"><label for="pointRole">Função do ponto</label><select id="pointRole"><option value="fixation">Fixação / furo</option><option value="support">Apoio elevado</option></select></div>
-            <div class="view-grid"><button id="earlierPoint">Antes no percurso</button><button id="laterPoint">Depois no percurso</button></div>
-            <button id="repositionPin" class="secondary-button full-button" disabled>Escolher nova posição</button>
-            <button id="removePin" class="danger-button full-button" disabled>Excluir parafuso selecionado</button>
+            <div class="height-control"><div class="section-label">↕ Altura no eixo</div><div class="height-actions"><button id="heightDown" type="button" aria-label="Descer pino" disabled>−</button><label class="input-with-unit"><input id="heightInput" aria-label="Altura do pino em milímetros" type="number" min="-10" max="10" step="0.1" value="0" disabled><em>mm</em></label><button id="heightUp" type="button" aria-label="Subir pino" disabled>+</button></div><input id="heightRange" aria-label="Mover pino para cima ou para baixo" type="range" min="-10" max="10" step="0.1" value="0" disabled><div class="range-ends"><span>−10</span><span>0 mm</span><span>+10</span></div></div>
+            <div class="visual-action-row">
+              <button id="earlierPoint" type="button" class="secondary-button" title="Mover antes no percurso">← Antes</button>
+              <button id="laterPoint" type="button" class="secondary-button" title="Mover depois no percurso">Depois →</button>
+              <button id="repositionPin" type="button" class="secondary-button" disabled title="Escolher nova posição na arcada">✥ Mover</button>
+            </div>
+            <details class="advanced-settings">
+              <summary>Ajustes finos do pino</summary>
+              <label class="simple-toggle"><input id="alignSurface" type="checkbox"><span>Alinhar ao mudar de superfície</span></label>
+              <label class="field-row">Passo dos eixos <select id="moveStep"><option value="0">Livre</option><option value=".1" selected>0,1 mm</option><option value=".01">0,01 mm</option><option value=".001">0,001 mm</option></select></label>
+              <div class="field-row"><label for="pointRole">Função</label><select id="pointRole"><option value="fixation">Fixação / furo</option><option value="support">Apoio elevado</option></select></div>
+            </details>
+            <button id="removePin" class="danger-button full-button" disabled>✕ Excluir parafuso selecionado</button>
           </section>
-          <p class="help">Pinos e medidas ilustrativos para planejamento. O encaixe e a fabricação ainda não foram validados.</p>
         </section>
       </div>
       <div class="inspector-footer">
         <p class="help">Revisão profissional obrigatória: confira arquivos, estruturas, alinhamento, marcações e medidas antes de qualquer uso clínico ou fabricação. Os erros medidos em pontos não garantem a precisão em toda a anatomia.</p>
-        <label class="simple-toggle clinical-review-toggle"><input id="professionalReviewAcknowledged" type="checkbox"><span>Revisão profissional registrada para este caso</span></label>
-        <div id="clinicalGateStatus" class="clinical-gate-status blocked" role="status">Gere a prévia para executar os gates de fabricação.</div>
+        <div class="legal-release-checks">
+          <label class="simple-toggle clinical-review-toggle"><input id="professionalReviewAcknowledged" type="checkbox"><span>Revisão profissional registrada para este caso</span></label>
+          <label class="simple-toggle clinical-review-toggle"><input id="manufacturingRiskAccepted" type="checkbox"><span>Ciente das limitações da prévia geométrica</span></label>
+          <label class="simple-toggle clinical-review-toggle"><input id="termsOfUseAccepted" type="checkbox"><span>Li os <button type="button" id="openTermsOfUse" class="inline-terms-link">avisos de uso para estudo</button></span></label>
+        </div>
+        <div id="clinicalGateStatus" class="clinical-gate-status blocked" role="status">STL para fabricação indisponível: validação clínica pendente e regularização do software não comprovada.</div>
         <div id="footerState" class="footer-state" role="status">Adicione pinos ou use o exemplo para começar.</div>
         <div class="footer-actions"><button id="buildPlate" class="review-button">Gerar prévia</button><button id="exportPlate" class="secondary-button" disabled>Baixar STL de estudo</button></div>
-        <button id="exportManufacturingPlate" class="manufacturing-export-button" disabled>Baixar STL para fabricação (gate digital)</button>
+        <button id="exportManufacturingPlate" class="manufacturing-export-button" disabled>Baixar STL para fabricação</button>
         <button id="exportStudyPlate" class="study-export-button" disabled>Baixar STL de estudo (com aviso)</button>
       </div>
     </aside>
@@ -555,7 +634,31 @@
     </div>
   </div>
 </div>
-    <script type="module" src="./app.js?v=166"></script>
+<div id="termsOfUseOverlay" class="system-confirm-overlay terms-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="termsModalTitle" hidden>
+  <div class="system-confirm-card terms-modal-card">
+    <div class="terms-modal-head">
+      <div>
+        <span class="system-confirm-kicker">ExoArc · Avisos de uso (Versão 2026-12-v1)</span>
+        <h2 id="termsModalTitle">Avisos de uso para estudo</h2>
+      </div>
+      <button id="closeTermsOfUse" type="button" class="ghost-button terms-close-btn" aria-label="Fechar termos de uso">✕</button>
+    </div>
+    <div class="terms-modal-body" tabindex="0">
+      <p><strong>Uso para estudo e revisão:</strong> o ExoArc produz prévias geométricas a partir de arquivos fornecidos pelo usuário. Não há comprovação de liberação clínica ou regulatória do software nesta versão.</p>
+      <p>Medidas, alinhamento, espessura, folga anatômica e encaixe podem estar incorretos ou incompletos. Confirme os dados de origem, a anatomia e os componentes com métodos independentes.</p>
+      <p>O STL de estudo não é uma autorização para fabricar ou utilizar uma peça em paciente. A fabricação exige validação clínica, metrológica, do processo produtivo e enquadramento regulatório aplicável.</p>
+      <p>A revisão profissional é necessária, mas não substitui essas etapas. Este aviso não transfere responsabilidades legais nem afasta direitos do paciente.</p>
+    </div>
+    <div class="terms-modal-footer">
+      <a href="./termos-de-uso.html" target="_blank" rel="noopener" class="ghost-button">Abrir versão para impressão</a>
+      <div class="terms-modal-actions">
+        <button id="declineTermsOfUse" type="button" class="ghost-button">Fechar</button>
+        <button id="acceptTermsOfUseBtn" type="button" class="primary-button">Li os avisos de uso</button>
+      </div>
+    </div>
+  </div>
+</div>
+    <script type="module" src="./app.js?v=187"></script>
     <script type="module" src="./dicom-view.mjs?v=94"></script>
 <script type="module" src="./editor-case.bundle.js?v=9"></script>
 </body>

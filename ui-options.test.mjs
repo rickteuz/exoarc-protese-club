@@ -153,3 +153,39 @@ test('warns the user before discarding manual curve edits when adding, moving, r
   assert.match(app, /confirmCurveResetIfNeeded\('mover este parafuso'\)/);
   assert.match(app, /confirmCurveResetIfNeeded\('alterar a ordem dos parafusos'\)/);
 });
+
+test('exposes visual superstructure bar models, TiBase toggle, calibrated Ø5mm/1.5mm cup, and Singular STL loader', () => {
+  assert.match(app, /data-bar-model="square"/);
+  assert.match(app, /data-bar-model="serrated"/);
+  assert.match(app, /data-bar-model="ringed"/);
+  assert.match(app, /data-bar-model="hexagonal"/);
+  assert.match(app, /cupInnerDiameterMm:4\.9,cupWallThicknessMm:\.65/);
+  assert.match(app, /function startSuperstructureBuild\(\)/);
+  assert.match(app, /function exportSuperstructureStl\(\)/);
+  assert.match(index, /id="miniPillarShowToggle"/);
+  assert.match(index, /id="showTiBasesToggle"/);
+  assert.match(index, /id="miniPillarCupStandard"/);
+});
+
+test('exposes top quick-action hover diameter gauge tool for circular parts', () => {
+  assert.match(index, /id="diameterToolBtn"[^>]*data-tool="diameter"/);
+  assert.match(index, /id="diameterReadout"/);
+  assert.match(app, /function updateDiameterGaugeHover\(event\)/);
+  assert.match(app, /measureCoaxialFeature/);
+});
+
+test('exposes prosthesis fit test card with 3D channels, issue focus, and exploded view slider', () => {
+  assert.match(app, /id="runProsthesisFitBtn"/);
+  assert.match(app, /id="explodedViewRange"/);
+  assert.match(app, /function runProsthesisFitTest\(\)/);
+  assert.match(app, /function applyExplodedView\(/);
+});
+
+test('keeps manufacturing STL export blocked while clinical release is unavailable', () => {
+  assert.match(index, /id="professionalReviewAcknowledged"/);
+  assert.match(index, /id="exportManufacturingPlate"[^>]*disabled/);
+  assert.match(app, /gate\?\.clinicalReleaseEligible/);
+  assert.match(app, /if\(manufacturing&&!gate\?\.clinicalReleaseEligible\)/);
+  assert.doesNotMatch(index, /Ciente dos riscos e falhas — liberar STL de fabricação/);
+  assert.doesNotMatch(index, /Isenção Integral de Responsabilidade/);
+});

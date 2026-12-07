@@ -100,19 +100,18 @@ export function diagnoseContactRemediation({
 
   // 2. Structure under/around a Mini Pillar (contacts gingiva only, never has a bone sleeve)
   if (nearestPillar && pillarDist <= 4.5 && pillarDist <= pinDist + 1.0) {
-    const actions = [];
-    if (spanKey) {
-      actions.push({ label: `+${fmtMm(stepSmall)} mm levantar trecho`, type: 'spanVertical', spanKey, delta: stepSmall, primary: true });
-    }
-    actions.push({ label: `+${fmtMm(stepSmall)} mm afastamento`, type: 'plateOffset', delta: stepSmall, primary: !spanKey });
-    actions.push({ label: `Mover MP ${nearestPillar.id}`, type: 'moveMiniPillar', pillarId: nearestPillar.id });
-    actions.push({ label: 'Corte 2D', type: 'crossSection' });
+    const actions = [
+      { label: `+${fmtMm(stepSmall)} mm levantar MP ${nearestPillar.id}`, type: 'miniPillarLift', pillarId: nearestPillar.id, delta: stepSmall, primary: true },
+      { label: `+${fmtMm(stepSmall)} mm afastamento`, type: 'plateOffset', delta: stepSmall },
+      { label: `Mover MP ${nearestPillar.id}`, type: 'moveMiniPillar', pillarId: nearestPillar.id },
+      { label: 'Corte 2D', type: 'crossSection' }
+    ];
     return {
       kind: 'miniPillar',
       surface: 'gingiva',
       kicker: `Gengiva · Mini pilar ${nearestPillar.id} · ${depthText}`,
       title: `Estrutura sob Mini pilar ${nearestPillar.id} tocando a gengiva`,
-      cause: `A base da barra sob o Mini pilar ${nearestPillar.id}${spanLabel} está entrando na gengiva. Levante o trecho, aumente o afastamento ou reposicione o mini pilar.`,
+      cause: `A base/caneca sob o Mini pilar ${nearestPillar.id}${spanLabel} está entrando na gengiva. Eleve o mini pilar, aumente o afastamento ou reposicione-o.`,
       actions,
     };
   }
