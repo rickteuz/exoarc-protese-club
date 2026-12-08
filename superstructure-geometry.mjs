@@ -133,7 +133,7 @@ export async function generateSuperstructure({
 
     // Project each mini pillar straight up along upAxis (or its own axis up to the level plane)
     // so every cylinder connects its mini pillar cleanly to the level upper bar.
-    const stations = localBases.map((base, idx) => {
+    const rawStations = localBases.map((base, idx) => {
       const axis = rawNormals[idx].clone();
       const cosAngle = axis.dot(upAxis);
       const effectiveAxis = cosAngle > 0.55 ? axis : upAxis.clone();
@@ -151,6 +151,36 @@ export async function generateSuperstructure({
         heightMm: axialToTop
       };
     });
+
+    // Automatically sort stations monotonically around the horseshoe arch so pillars
+    // placed in arbitrary order (e.g. MP 1, MP 2, MP 3, MP 4) never zigzag the bar.
+    let stations = rawStations;
+    if (rawStations.length >= 3) {
+      const refX = Math.abs(upAxis.x) < 0.85 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+      const uPlane = new THREE.Vector3().crossVectors(upAxis, refX).normalize();
+      const vPlane = new THREE.Vector3().crossVectors(upAxis, uPlane).normalize();
+      const centroid = new THREE.Vector3();
+      for (const st of rawStations) centroid.add(st.barAnchor);
+      centroid.divideScalar(rawStations.length);
+      const withAng = rawStations.map(st => {
+        const d = st.barAnchor.clone().sub(centroid);
+        return { st, ang: Math.atan2(d.dot(vPlane), d.dot(uPlane)) };
+      }).sort((a, b) => a.ang - b.ang);
+      let maxGap = -1, startIdx = 0;
+      for (let i = 0; i < withAng.length; i++) {
+        const cur = withAng[i].ang;
+        const nxt = i + 1 < withAng.length ? withAng[i + 1].ang : withAng[0].ang + Math.PI * 2;
+        const gap = nxt - cur;
+        if (gap > maxGap) {
+          maxGap = gap;
+          startIdx = (i + 1) % withAng.length;
+        }
+      }
+      stations = [];
+      for (let i = 0; i < withAng.length; i++) {
+        stations.push(withAng[(startIdx + i) % withAng.length].st);
+      }
+    }
 
     const bodies = [];
     const cutters = [];

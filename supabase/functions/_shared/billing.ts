@@ -12,10 +12,13 @@ export async function currentPlan(client: ReturnType<typeof db>, plan: Recurring
 }
 
 const localOrigins = new Set(["http://127.0.0.1:4175", "http://localhost:4175"]);
+function allowLocalOrigins() {
+  return Deno.env.get("EXO_ALLOW_LOCAL_ORIGINS") === "true";
+}
 export function corsHeaders(req: Request) {
   const origin = req.headers.get("origin") || "";
   const configured = (Deno.env.get("EXO_APP_URLS") || "").split(",").map((v) => v.trim()).filter(Boolean);
-  const allowed = localOrigins.has(origin) || configured.some((v) => v.replace(/\/$/, "") === origin);
+  const allowed = (allowLocalOrigins() && localOrigins.has(origin)) || configured.some((v) => v.replace(/\/$/, "") === origin);
   return {
     "Access-Control-Allow-Origin": allowed ? origin : "null",
     "Access-Control-Allow-Headers": "authorization, apikey, content-type, idempotency-key, stripe-signature",

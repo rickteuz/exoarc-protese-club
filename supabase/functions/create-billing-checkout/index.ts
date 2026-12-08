@@ -52,7 +52,6 @@ Deno.serve(async (req) => {
         form.set("line_items[0][quantity]", "1");
         form.set("metadata[purchase_kind]", "on_demand");
         form.set("metadata[patient_id]", patientId);
-        form.set("metadata[patient_name]", patient.full_name.slice(0, 100));
         form.set("payment_intent_data[metadata][clinic_id]", clinic.id);
         form.set("payment_intent_data[metadata][patient_id]", patientId);
         form.set("payment_intent_data[metadata][purchase_kind]", "on_demand");

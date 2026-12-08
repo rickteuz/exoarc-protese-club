@@ -834,12 +834,58 @@ html:not([data-theme="light"]) .floating-pills .pill-toggle.active{
 .mini-pillar-cup-height .input-with-unit{max-width:96px}
 .mini-pillar-cup-height input[type=range]{width:100%;margin:0}
 
-/* Gentle ergonomic legibility enhancement across inspector controls (Audio 4) */
-.right-panel .help,.left-panel .help{font-size:12.5px;line-height:1.5}
-.right-panel label,.left-panel label{font-size:13px}
-.right-panel .pin-row{min-height:40px;font-size:13px;padding:9px 12px}
-.right-panel input[type=number],.right-panel select{min-height:36px;font-size:13.5px}
-.right-panel .simple-toggle{min-height:34px;font-size:13px}
+/* Gentle ergonomic legibility enhancement across inspector controls (Audio 4 & Ricardo feedback) */
+.right-panel .help,.left-panel .help{font-size:13.5px;line-height:1.5}
+.right-panel label,.left-panel label{font-size:14px}
+.right-panel .pin-row{min-height:42px;font-size:14px;padding:10px 12px}
+.right-panel input[type=number],.right-panel select{min-height:38px;font-size:14.5px}
+.right-panel .simple-toggle{min-height:36px;font-size:14px}
+.visual-insert-card strong,.visual-action-hero strong,.bar-model-card strong{font-size:14px}
+.visual-insert-card small,.visual-action-hero small,.bar-model-card span{font-size:12px}
+.visual-toggle-tile .tile-body strong{font-size:13px}
+.visual-toggle-tile .tile-body small{font-size:11.5px}
+.visual-toggle-tile .tile-body svg{width:24px;height:24px}
+.visual-insert-card .visual-insert-icon{width:40px;height:40px}
+.visual-insert-card .visual-insert-icon svg{width:25px;height:25px}
+.tool-group .tool{width:46px;min-width:46px;height:46px;min-height:46px}
+.tool-group .tool .tool-icon,.tool-group .tool svg{width:24px;height:24px}
+.side-rail button{min-width:56px;min-height:56px}
+.side-rail button .sidebar-icon,.side-rail button .side-rail-icon{width:30px;height:30px}
+.text-scale-toggle{font-size:15px!important;font-weight:760!important;letter-spacing:-.02em}
+.text-scale-toggle[aria-pressed="true"]{background:var(--accent-soft)!important;border-color:var(--accent)!important;color:#fff!important}
+
+/* Extra-large legibility mode ("Aa" button in topbar) */
+html[data-text-scale="large"] body{font-size:16.5px}
+html[data-text-scale="large"] .right-panel .help,
+html[data-text-scale="large"] .left-panel .help{font-size:14.5px}
+html[data-text-scale="large"] .right-panel label,
+html[data-text-scale="large"] .left-panel label,
+html[data-text-scale="large"] .right-panel .simple-toggle,
+html[data-text-scale="large"] .right-panel .pin-row,
+html[data-text-scale="large"] .visual-insert-card strong,
+html[data-text-scale="large"] .visual-action-hero strong,
+html[data-text-scale="large"] .bar-model-card strong{font-size:15.5px}
+html[data-text-scale="large"] .visual-toggle-tile .tile-body strong{font-size:14.5px}
+html[data-text-scale="large"] .visual-toggle-tile .tile-body small,
+html[data-text-scale="large"] .visual-insert-card small,
+html[data-text-scale="large"] .visual-action-hero small,
+html[data-text-scale="large"] .bar-model-card span{font-size:13px}
+html[data-text-scale="large"] .right-panel input[type=number],
+html[data-text-scale="large"] .right-panel select,
+html[data-text-scale="large"] button{font-size:15.5px}
+html[data-text-scale="large"] .inspector-head h1{font-size:22px}
+html[data-text-scale="large"] .inspector-section-head h2{font-size:19px}
+html[data-text-scale="large"] .tool-group .tool{width:50px;min-width:50px;height:50px;min-height:50px}
+html[data-text-scale="large"] .tool-group .tool .tool-icon,
+html[data-text-scale="large"] .tool-group .tool svg{width:27px;height:27px}
+html[data-text-scale="large"] .side-rail button{min-width:60px;min-height:60px}
+html[data-text-scale="large"] .side-rail button .sidebar-icon,
+html[data-text-scale="large"] .side-rail button .side-rail-icon{width:33px;height:33px}
+@media(min-width:851px){
+  html[data-text-scale="large"] .workspace:not(.left-closed):not(.right-closed){grid-template-columns:256px minmax(360px,1fr) 416px}
+  html[data-text-scale="large"] .workspace.left-closed:not(.right-closed){grid-template-columns:0 minmax(360px,1fr) 416px}
+  html[data-text-scale="large"] .workspace.right-closed:not(.left-closed){grid-template-columns:256px minmax(360px,1fr) 0}
+}
 
 /* Floating diameter gauge readout */
 .diameter-readout{position:absolute;z-index:34;pointer-events:none;display:grid;gap:2px;min-width:170px;padding:9px 12px;border:1px solid rgba(255,228,214,.24);border-radius:12px;background:rgba(28,14,12,.76);backdrop-filter:blur(18px) saturate(145%);-webkit-backdrop-filter:blur(18px) saturate(145%);box-shadow:0 14px 32px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,240,232,.14);color:var(--ink)}
@@ -970,3 +1016,15 @@ html:not([data-theme="light"]) .floating-pills .pill-toggle.active{
 .terms-modal-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--line)}
 .terms-modal-actions{display:flex;align-items:center;gap:8px}
 .terms-modal-footer .ghost-button,.terms-modal-footer .primary-button{min-height:38px;padding:0 14px;border-radius:10px;font-size:13px;font-weight:650;text-decoration:none}
+
+/* Tablet & Mobile touch ergonomics */
+.viewport canvas{touch-action:none}
+@media(max-width:1024px){
+  .tool-group{max-width:calc(100% - 20px);overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tool-group::-webkit-scrollbar{display:none}
+}
+@media(pointer:coarse){
+  button,input[type=checkbox],select{min-height:42px}
+  input[type=checkbox]{width:20px;height:20px;min-height:20px}
+  input[type=range]{min-height:32px}
+}

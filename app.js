@@ -14,9 +14,9 @@ import { diagnoseContactRemediation } from './contact-remediation.mjs?v=3';
 import { measureCoaxialFeature } from './diameter-gauge.mjs?v=1';
 import { shiftedBounds, placementStamp } from './structure-placement.mjs';
 import { viewBasisFromSize } from './stl-view.mjs';
-import { computeVertexDistanceMap, MAX_GINGIVA_PENETRATION_MM, pointInExemptRegion } from './distance-map.mjs?v=9';
+import { computeVertexDistanceMap, MAX_GINGIVA_PENETRATION_MM, pointInExemptRegion } from './distance-map.mjs?v=10';
 import { buildSurgicalProtocolHtml } from './surgical-protocol.mjs?v=1';
-import { alignSurfaceNormalsToPins, signedSurfaceClearance } from './surface-clearance.mjs?v=8';
+import { alignSurfaceNormalsToPins, signedSurfaceClearance } from './surface-clearance.mjs?v=9';
 import { createSurfaceProjector } from './surface-projector.mjs?v=4';
 import { analyzeScanGeometry } from './scan-analysis.mjs';
 import { pickRulerPoint, rulerDistance, rulerPointVisible } from './ruler.mjs';
@@ -32,7 +32,7 @@ import { verifyExportedStl } from './phase6-export-verification.mjs';
 import { buildReproducibilityRecord, createInputProvenance } from './phase7-reproducibility.mjs';
 import { measureGingivaPoint, measureGingivaThickness, thicknessAvailabilityReason, pickGingivaBoundary } from './gingiva-thickness.mjs';
 import { miniPillarVisualProfiles } from './mini-pillar-visual.mjs?v=4';
-import { SUPERSTRUCTURE_BAR_MODELS } from './superstructure-geometry.mjs?v=2';
+import { SUPERSTRUCTURE_BAR_MODELS } from './superstructure-geometry.mjs?v=7';
 import { compactScrewNumbers, compactMiniPillarNumbers, remapCurveEdits } from './component-numbering.mjs';
 import { DEFAULT_BONE_SUPPORT } from './bone-support.mjs';
 import { resolveComponentDefinitions } from './component-catalog.mjs';
@@ -44,8 +44,9 @@ const $=s=>document.querySelector(s);
 const viewport=$('#viewport'), scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(35,1,.1,4000);
 const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
-const reviewPixelRatio=Math.min(devicePixelRatio,1.25);
-renderer.setPixelRatio(reviewPixelRatio); renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.localClippingEnabled=true; viewport.append(renderer.domElement);
+const isTouchDevice=Boolean(window.matchMedia?.('(pointer: coarse)')?.matches||navigator.maxTouchPoints>0);
+const reviewPixelRatio=Math.min(devicePixelRatio,isTouchDevice?1.1:1.25);
+renderer.setPixelRatio(reviewPixelRatio); renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.localClippingEnabled=true; renderer.domElement.style.touchAction='none'; viewport.append(renderer.domElement);
 const metalEnvironmentGenerator=new THREE.PMREMGenerator(renderer);
 const metalEnvironmentScene=new RoomEnvironment();
 const metalEnvironment=metalEnvironmentGenerator.fromScene(metalEnvironmentScene).texture;
@@ -759,8 +760,13 @@ function refreshMiniPillarMarkers(){
       marker.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),normal);
       const visualRoot=editPose?new THREE.Group():marker;
       if(editPose){visualRoot.position.y=rise;marker.add(visualRoot);}
-      const titanium=new THREE.MeshPhysicalMaterial({color:0xd2dce8,metalness:.93,roughness:.14,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.65,clearcoat:.24});
-      const brightTitanium=new THREE.MeshPhysicalMaterial({color:0xe8eff7,metalness:.94,roughness:.10,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.85,clearcoat:.30});
+      const isSelectedPillar=pillar===selectedMiniPillar;
+      const titanium=isSelectedPillar
+        ?new THREE.MeshPhysicalMaterial({color:0xffb703,emissive:0xff6d00,emissiveIntensity:.65,metalness:.48,roughness:.22,clearcoat:.35})
+        :new THREE.MeshPhysicalMaterial({color:0xd2dce8,metalness:.93,roughness:.14,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.65,clearcoat:.24});
+      const brightTitanium=isSelectedPillar
+        ?new THREE.MeshPhysicalMaterial({color:0xffca3a,emissive:0xff6d00,emissiveIntensity:.72,metalness:.45,roughness:.18,clearcoat:.42})
+        :new THREE.MeshPhysicalMaterial({color:0xe8eff7,metalness:.94,roughness:.10,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.85,clearcoat:.30});
       const cupMaterial=new THREE.MeshPhysicalMaterial({color:0xc8d2df,metalness:.88,roughness:.18,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.45,side:THREE.DoubleSide});
       const visual=miniPillarVisualProfiles(pillar);
       const lathe=profile=>new THREE.LatheGeometry(profile.map(([radius,y])=>new THREE.Vector2(radius,y)),64);
@@ -784,22 +790,33 @@ function refreshMiniPillarMarkers(){
         neckMesh.userData.miniPillarId=pillar.id;
         pillarBody.add(neckMesh);
       }
-      const lugR=(visual.lugDiameterMm||4)/2, flatHalf=(visual.lugFlatWidthMm||3.4)/2;
+      const cupInnerLimit=$('#miniPillarCupStandard')?.checked?1.90:1.78;
+      const lugR=Math.min(cupInnerLimit,(visual.lugDiameterMm||4)/2-.12);
+      const flatHalf=Math.min(lugR-.12,(visual.lugFlatWidthMm||3.4)/2-.08);
       const arcAngle=Math.acos(Math.min(1,flatHalf/lugR));
       const lugShape=new THREE.Shape();
       lugShape.absarc(0,0,lugR,-arcAngle,arcAngle,false);
       lugShape.absarc(0,0,lugR,Math.PI-arcAngle,Math.PI+arcAngle,false);
       lugShape.closePath();
-      const lugGeo=new THREE.ExtrudeGeometry(lugShape,{depth:lugH,bevelEnabled:true,bevelThickness:.08,bevelSize:.08,bevelSegments:2,curveSegments:24});
+      const lugGeo=new THREE.ExtrudeGeometry(lugShape,{depth:lugH,bevelEnabled:true,bevelThickness:.05,bevelSize:.05,bevelSegments:2,curveSegments:24});
       lugGeo.rotateX(Math.PI/2);
       const lugMesh=new THREE.Mesh(lugGeo,brightTitanium);
       lugMesh.position.y=-neckH;
       lugMesh.userData.miniPillarId=pillar.id;
       pillarBody.add(lugMesh);
+      if(isSelectedPillar){
+        const haloR=Math.max(2.6,(visual.collarDiameterMm||4.8)/2+.55);
+        const halo=new THREE.Mesh(new THREE.TorusGeometry(haloR,.24,14,48),new THREE.MeshBasicMaterial({color:0xffd166,transparent:true,opacity:.95}));
+        halo.rotation.x=Math.PI/2;
+        halo.position.y=(visual.collarHeightMm||1.25)*.5;
+        halo.userData.miniPillarId=pillar.id;
+        halo.userData.selectionHalo=true;
+        pillarBody.add(halo);
+      }
 
       const canvas=document.createElement('canvas');canvas.width=192;canvas.height=96;
-      const ctx=canvas.getContext('2d');ctx.fillStyle=pillar===selectedMiniPillar?'rgba(241,160,112,.9)':'rgba(214,224,233,.88)';ctx.beginPath();ctx.roundRect(8,8,176,80,38);ctx.fill();
-      ctx.strokeStyle='rgba(49,70,91,.8)';ctx.lineWidth=3;ctx.stroke();ctx.fillStyle='#172b44';ctx.font='700 38px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(`MP ${pillar.id}`,96,51);
+      const ctx=canvas.getContext('2d');ctx.fillStyle=isSelectedPillar?'rgba(255,176,32,.98)':'rgba(214,224,233,.88)';ctx.beginPath();ctx.roundRect(8,8,176,80,38);ctx.fill();
+      ctx.strokeStyle=isSelectedPillar?'#fff8dc':'rgba(49,70,91,.8)';ctx.lineWidth=isSelectedPillar?5:3;ctx.stroke();ctx.fillStyle=isSelectedPillar?'#24100d':'#172b44';ctx.font='800 38px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(`MP ${pillar.id}`,96,51);
       const label=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,depthTest:false,depthWrite:false}));
       label.position.y=footOffset+(visual.exposedHeightMm||pillar.height)+1.6;label.scale.set(2.6,1.3,1);label.renderOrder=37;label.userData.miniPillarId=pillar.id;label.userData.miniPillarNumberLabel=true;visualRoot.add(label);
       group.add(marker);
@@ -977,7 +994,40 @@ function applyPinHeight(pin){const base=pin.userData.basePosition instanceof THR
 function syncPinBase(pin){const offset=Number(pin.userData.heightOffset)||0;const axis=new THREE.Vector3(0,1,0).applyQuaternion(pin.quaternion).normalize();pin.userData.basePosition=pin.position.clone().sub(axis.multiplyScalar(offset));}
 function addPin(hit,ray=null,{recordHistory=true}={}){if(!unitsConfirmed){guideUnitConfirmation();return;}const jaw=hit.object.userData.jaw==='lower'?lower:upper;const preset=resolveScrewPreset($('#screwInsertPreset')?.value||'catalog:2424034')||{entry:screwCatalogByCode.get('2424034'),diameter:2.4,length:12,value:'catalog:2424034'};const pin=new THREE.Group();pin.userData={number:++serial,length:preset.length,diameter:preset.diameter,jaw:hit.object.userData.jaw,heightOffset:0,screwType:'BMF24',screwPreset:preset.value,screwCatalogCode:preset.entry?.code||null};jaw.add(pin);pin.position.copy(jaw.worldToLocal(hit.point.clone()));pin.userData.basePosition=pin.position.clone();const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();if(ray&&normal.dot(ray.ray.direction)>0)normal.negate();const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),normal);pin.quaternion.copy(jaw.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q));pins.push(pin);pinGeometry(pin);selectPin(pin);showInspectorTab('pins');scheduleLiveBuild();if(recordHistory)checkpoint();toast('Parafuso '+pin.userData.number+' inserido · '+screwDisplayLabel(pin)+'.');}
 function syncPinSpecLabels(){for(const p of pins){const label=p.children.find(child=>child.userData?.pinSpecLabel);if(label)label.visible=p===selected&&$('#showPinNumbers').checked&&!$('#isolatePlate').checked;}}
-function highlight(){for(const p of pins)p.traverse(m=>{if(m.isMesh&&m.material.emissive)m.material.emissive.set(p===selected?0x244e42:0x000000);});syncPinSpecLabels();}
+function highlight(){
+  for(const p of pins){
+    const isSel=p===selected;
+    p.traverse(m=>{
+      if(!m.isMesh||m.userData?.selectionHalo)return;
+      const mat=m.material;
+      if(!mat)return;
+      if(mat.color){
+        if(m.userData.baseColorHex===undefined)m.userData.baseColorHex=mat.color.getHex();
+        mat.color.setHex(isSel?0xffb703:m.userData.baseColorHex);
+      }
+      if(mat.emissive){
+        mat.emissive.setHex(isSel?0xff6d00:0x000000);
+        if('emissiveIntensity' in mat)mat.emissiveIntensity=isSel?.65:0;
+      }
+    });
+    let halo=p.children.find(c=>c.userData?.selectionHalo);
+    if(isSel&&!halo){
+      const radius=Math.max(1.8,((p.userData.diameter||2.4)/2)*1.35+.75);
+      halo=new THREE.Mesh(new THREE.TorusGeometry(radius,.22,14,48),new THREE.MeshBasicMaterial({color:0xffd166,transparent:true,opacity:.95}));
+      halo.rotation.x=Math.PI/2;
+      halo.position.y=.18;
+      halo.userData.selectionHalo=true;
+      p.add(halo);
+    }else if(!isSel&&halo){
+      p.remove(halo);
+      disposeObject(halo);
+    }
+    const numLabel=p.children.find(c=>c.userData?.pinNumberLabel);
+    if(numLabel?.material?.color)numLabel.material.color.setHex(isSel?0xffe082:0xffffff);
+  }
+  syncPinSpecLabels();
+  requestViewportRender();
+}
 function notifyPinSelection(){
  if(!selected){window.dispatchEvent(new CustomEvent('exo3d-pin-selection',{detail:null}));return;}
  scene.updateMatrixWorld(true);
@@ -987,7 +1037,7 @@ function notifyPinSelection(){
  const tip=entry.clone().addScaledVector(axis,Number(selected.userData.length)||12);
  window.dispatchEvent(new CustomEvent('exo3d-pin-selection',{detail:{number:selected.userData.number,entry:entry.toArray(),tip:tip.toArray()}}));
 }
- function selectPin(p){if(tool==='plateMove')setTool('select');selected=p;selectedMiniPillar=null;transform.detach();if(p&&['move','rotate'].includes(tool)){transform.setMode(tool==='move'?'translate':'rotate');transform.attach(p);}highlight();refreshList();refreshMiniPillarList();syncFields();syncSelectedComponentActions();safeRefreshPlanningReview();if(!p)notifyPinSelection();}
+ function selectPin(p){if(tool==='plateMove')setTool('select');const hadMiniPillar=Boolean(selectedMiniPillar);selected=p;selectedMiniPillar=null;transform.detach();if(p&&['move','rotate'].includes(tool)){transform.setMode(tool==='move'?'translate':'rotate');transform.attach(p);}highlight();if(hadMiniPillar)refreshMiniPillarMarkers();refreshList();refreshMiniPillarList();syncFields();syncSelectedComponentActions();safeRefreshPlanningReview();if(!p)notifyPinSelection();}
 function updatePointCount(){const el=$('#pointCount');if(!el)return;const jaw=$('#plateJaw')?.value||'lower';const count=pins.filter(p=>p.userData.jaw===jaw).length;el.textContent='Pontos na arcada '+(jaw==='lower'?'inferior':'superior')+': '+count+' (mínimo 2). Percurso: '+pins.filter(p=>p.userData.jaw===jaw).map(p=>p.userData.number).join(' → ');el.classList.toggle('warning',count<2);syncJawControls();syncCurveControls();}
 function refreshList(){const list=$('#pinList');list.replaceChildren();if(!pins.length){list.textContent='Nenhum parafuso ainda. Clique em “Inserir pino na arcada” e escolha uma posição no modelo.';updatePointCount();return;}for(const p of pins){const b=document.createElement('button');b.className='pin-row'+(p===selected?' selected':'');const catalog=screwCatalogEntry(p);const spec=catalog?`${catalog.code} · H${catalog.length} mm`:`Ø${String(p.userData.diameter||2.4).replace('.',',')} × ${p.userData.length} mm`;b.textContent='Etapa '+(pins.filter(q=>q.userData.jaw===p.userData.jaw).indexOf(p)+1)+' · Parafuso '+p.userData.number+' · '+spec+(p.userData.prostheticConnector?' · Fixador do mini pilar':'');b.onclick=()=>{setTool('select');selectPin(p);};list.append(b);}updatePointCount();}
 function syncFields(){
@@ -1430,7 +1480,20 @@ function moveMiniPillarToSurface(e){
   updatePlacementGuide();
   return true;
 }
-renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,transform:Boolean(transform.axis)};if(tool==='reposition'&&e.button===0&&(selected||selectedMiniPillar)){if(selected){surfaceDrag={pin:selected,position:selected.position.clone(),quaternion:selected.quaternion.clone(),pointer:e.pointerId};moveToSurface(e);}else{surfaceDrag={miniPillar:selectedMiniPillar,state:{...selectedMiniPillar,position:[...selectedMiniPillar.position],normal:[...selectedMiniPillar.normal]},pointer:e.pointerId};moveMiniPillarToSurface(e);}orbit.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);e.stopImmediatePropagation();}},true);
+const activeTouchPointers=new Set();
+let multiTouchGesture=false;
+renderer.domElement.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='touch'){
+    activeTouchPointers.add(e.pointerId);
+    if(activeTouchPointers.size>1)multiTouchGesture=true;
+  }
+  down={x:e.clientX,y:e.clientY,transform:Boolean(transform.axis),pointerType:e.pointerType||'mouse'};
+  if(tool==='reposition'&&e.button===0&&!multiTouchGesture&&(selected||selectedMiniPillar)){if(selected){surfaceDrag={pin:selected,position:selected.position.clone(),quaternion:selected.quaternion.clone(),pointer:e.pointerId};moveToSurface(e);}else{surfaceDrag={miniPillar:selectedMiniPillar,state:{...selectedMiniPillar,position:[...selectedMiniPillar.position],normal:[...selectedMiniPillar.normal]},pointer:e.pointerId};moveMiniPillarToSurface(e);}orbit.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);e.stopImmediatePropagation();}
+},true);
+renderer.domElement.addEventListener('pointercancel',e=>{
+  activeTouchPointers.delete(e.pointerId);
+  if(activeTouchPointers.size===0)multiTouchGesture=false;
+},true);
 renderer.domElement.addEventListener('pointermove',e=>{if(surfaceDrag&&e.pointerId===surfaceDrag.pointer){if(surfaceDrag.miniPillar)moveMiniPillarToSurface(e);else moveToSurface(e);e.stopImmediatePropagation();}},true);
 function hasManualCurveEdits(){
   return Object.entries(curveEdits||{}).some(([key,val])=>{
@@ -1459,7 +1522,7 @@ async function confirmCurveResetIfNeeded(actionLabel='alterar os parafusos'){
 }
 function endSurfaceDrag(cancel=false){if(!surfaceDrag)return;const d=surfaceDrag;if(cancel){if(d.miniPillar)Object.assign(d.miniPillar,d.state);else{d.pin.position.copy(d.position);d.pin.quaternion.copy(d.quaternion);}}if(renderer.domElement.hasPointerCapture(d.pointer))renderer.domElement.releasePointerCapture(d.pointer);surfaceDrag=null;down=null;setTool('select');syncFields();if(!cancel){if(d.miniPillar){markMiniPillarsPending();toast(`Mini pilar ${d.miniPillar.id} reposicionado. Gere a estrutura quando terminar.`);refreshMiniPillarMarkers();checkpoint();}else if(hasManualCurveEdits()){confirmCurveResetIfNeeded('mover este parafuso').then(ok=>{if(!ok){d.pin.position.copy(d.position);d.pin.quaternion.copy(d.quaternion);syncPinBase(d.pin);syncFields();updatePlacementGuide();requestViewportRender();toast('Movimentação cancelada. Curvaturas manuais mantidas.');return;}checkPlate();scheduleLiveBuild();refreshMiniPillarMarkers();checkpoint();});return;}else{checkPlate();scheduleLiveBuild();refreshMiniPillarMarkers();checkpoint();}}else{refreshMiniPillarMarkers();}}
 renderer.domElement.addEventListener('pointercancel',()=>endSurfaceDrag(true),true);
- renderer.domElement.addEventListener('pointerup',e=>{if(surfaceDrag){if(surfaceDrag.miniPillar)moveMiniPillarToSurface(e);else moveToSurface(e);endSurfaceDrag();e.stopImmediatePropagation();return;}const press=down;down=null;requestViewportRender();if(!press||press.transform||transform.dragging||Math.hypot(e.clientX-press.x,e.clientY-press.y)>5||e.button!==0)return;const ray=pointerRay(e);if(tool==='plateMove')return;
+ renderer.domElement.addEventListener('pointerup',e=>{if(e.pointerType==='touch'){activeTouchPointers.delete(e.pointerId);if(multiTouchGesture){if(activeTouchPointers.size===0)multiTouchGesture=false;down=null;return;}}if(surfaceDrag){if(surfaceDrag.miniPillar)moveMiniPillarToSurface(e);else moveToSurface(e);endSurfaceDrag();e.stopImmediatePropagation();return;}const press=down;down=null;requestViewportRender();const tapSlop=press?.pointerType==='touch'?12:5;if(!press||press.transform||transform.dragging||Math.hypot(e.clientX-press.x,e.clientY-press.y)>tapSlop||e.button!==0)return;const ray=pointerRay(e);if(tool==='plateMove')return;
  if(tool==='curvePick'){
    const hit=plate&&visibleSurface(plate)?ray.intersectObject(plate,false)[0]:null;
    if(!hit){toast('Clique diretamente na superfície da estrutura.');return;}
@@ -1551,7 +1614,7 @@ function collectCoaxialStations(jawName,forSuperstructure=false){
     return stations;
   }
   const holeR=(Number($('#plateHole')?.value)||3)/2;
-  const cupInnerR=$('#miniPillarCupStandard')?.checked?2.45:2.0;
+  const cupInnerR=$('#miniPillarCupStandard')?.checked?2.05:2.0;
   for(const pin of pins.filter(p=>p.userData.jaw===jawName)){
     const wp=pin.getWorldPosition(new THREE.Vector3()).add(platePlacement);
     const wa=new THREE.Vector3(0,1,0).applyQuaternion(pin.getWorldQuaternion(new THREE.Quaternion())).normalize();
@@ -2163,7 +2226,7 @@ for(const btn of document.querySelectorAll('[data-nudge-plate]')){btn.onclick=()
 for(const input of document.querySelectorAll('[data-plate-axis]')){input.oninput=()=>{const value=Number(input.value);if(!plate||input.value===''||!Number.isFinite(value)||Math.abs(value)>=10000)return;platePlacement[input.dataset.plateAxis]=value;setPlateTranslation();markPlacementDirty();};input.onchange=()=>{input.oninput();validatePlatePlacement();};input.onblur=syncPlateControls;}
 $('#moveStep').onchange=e=>{const step=Number(e.target.value);transform.setTranslationSnap(step||null);document.querySelectorAll('[data-coordinate],[data-plate-axis]').forEach(el=>el.step=step||'any');};$('#moveStep').dispatchEvent(new Event('change'));
 transform.setRotationSnap(THREE.MathUtils.degToRad(.1));
-const plateWorkerUrl='./plate-worker.js?v=62';
+const plateWorkerUrl='./plate-worker.js?v=69';
 let buildStartedAt=0,lastBuildDurationMs=6000,buildProgressPercent=0,buildProgressStageText='',buildProgressInterval=0;
 function formatEtaText(elapsedMs,percent){
   if(percent>=99)return 'Finalizando…';
@@ -2225,7 +2288,7 @@ function structureInput(){const jaw=$('#plateJaw').value,reference=surfaceRefere
   const upright=$('#miniPillarUprightToggle')?.checked!==false;
   const cupHeightMm=THREE.MathUtils.clamp(Number($('#miniPillarCupHeight')?.value)||1.5,.6,4.5);
   const occlusalAxis=upright?uprightMiniPillarNormal(jaw,Array.isArray(normal)?new THREE.Vector3(...normal):null).toArray():normal;
-  return {id,t,position,normal:occlusalAxis,height,baseDiameter,topDiameter,liftMm:Number(liftMm)||0,cupHeightMm,cupAxis:occlusalAxis,...($('#miniPillarCupStandard')?.checked?{cupInnerDiameterMm:4.9,cupWallThicknessMm:.65}:{})};
+  return {id,t,position,normal:occlusalAxis,height,baseDiameter,topDiameter,liftMm:Number(liftMm)||0,cupHeightMm,cupAxis:occlusalAxis,...($('#miniPillarCupStandard')?.checked?{cupInnerDiameterMm:4.1,cupWallThicknessMm:.45}:{})};
 }),width:Number($('#plateWidth').value),thickness:Number($('#plateThickness').value),hole:Number($('#plateHole').value),offset:Number($('#plateOffset').value),supportHeight:Number($('#supportHeight').value),washerOuter:Number($('#washerOuter').value),washerHeight:Number($('#washerHeight').value),boneSupport:{...DEFAULT_BONE_SUPPORT,enabled:$('#boneSupportEnabled')?.checked!==false,clearanceMm:Number($('#boneSupportClearance')?.value??DEFAULT_BONE_SUPPORT.clearanceMm)},tolerance:Number($('#meshTolerance').value),localReliefMm,surface:reference,boneSurface,surfaceFit:reference?{enabled:true,source:'STL reference surface'}:null};}
 const structureInputBoneGuard=structureInput;
 structureInput=function(){const input=structureInputBoneGuard();if(!importedSTLLayers.some(entry=>entry.role==='bone'&&surfaces.includes(entry.mesh)))input.boneSurface=null;return input;};
@@ -2802,7 +2865,7 @@ function focusPlanningCut(metric){
 function refreshPlanningReview(){
   const card=$('#selectedPlanningCard'),table=$('#planningReviewTable'),items=planningReviewItems(),selectedMetric=planningMetricFor(selected||selectedMiniPillar);
   if(card){card.hidden=!selectedMetric;card.replaceChildren();if(selectedMetric){const title=document.createElement('strong');title.textContent=selectedMetric.label;const target=thicknessTargetLabel(selectedMetric.source);const summary=document.createElement('p');summary.textContent=`Espessura: ${planningMetricText(selectedMetric.thicknessMm)} (gengiva externa → ${target}) · ponto externo → ${target}: ${planningMetricText(selectedMetric.depthMm)} · ângulo ${planningAngleText(selectedMetric.angleDeg)} · profundidade nominal ${planningMetricText(selectedMetric.nominalMm)}`;const source=document.createElement('small');source.textContent=selectedMetric.source?`Superfície de referência: ${selectedMetric.source}. Medição local para conferência; não substitui validação clínica.`:'Não há duas superfícies alinhadas para medir neste ponto.';const button=document.createElement('button');button.type='button';button.className='secondary-button';button.textContent='Ver corte 2D no eixo selecionado';button.onclick=()=>focusPlanningCut(selectedMetric);card.append(title,summary,source,button);}}
-  if(table){table.replaceChildren();const heading=document.createElement('div');heading.className='planning-review-heading';heading.innerHTML='<strong>Revisão por ponto</strong><span>Selecione uma linha para abrir a ficha</span>';table.append(heading);if(!items.length){const empty=document.createElement('p');empty.className='help';empty.textContent='Posicione um parafuso ou mini pilar para ver a revisão local.';table.append(empty);}else{const grid=document.createElement('div');grid.className='planning-review-grid';for(const metric of items){const row=document.createElement('button');row.type='button';row.className='planning-review-row';row.innerHTML=`<span><i class="planning-status-dot ${metric.status}"></i>${metric.label}</span><span>${planningMetricText(metric.thicknessMm)}</span><span>${planningAngleText(metric.angleDeg)}</span><em>${planningStatusLabel(metric.status)}</em>`;row.onclick=()=>metric.kind==='pin'?selectPin(metric.item):selectMiniPillar(metric.item);grid.append(row);}table.append(grid);}}
+  if(table){table.replaceChildren();const heading=document.createElement('div');heading.className='planning-review-heading';const headingTitle=document.createElement('strong');headingTitle.textContent='Revisão por ponto';const headingHint=document.createElement('span');headingHint.textContent='Selecione uma linha para abrir a ficha';heading.append(headingTitle,headingHint);table.append(heading);if(!items.length){const empty=document.createElement('p');empty.className='help';empty.textContent='Posicione um parafuso ou mini pilar para ver a revisão local.';table.append(empty);}else{const grid=document.createElement('div');grid.className='planning-review-grid';for(const metric of items){const row=document.createElement('button');row.type='button';row.className='planning-review-row';const labelSpan=document.createElement('span');const dot=document.createElement('i');dot.className=`planning-status-dot ${metric.status}`;labelSpan.append(dot,document.createTextNode(String(metric.label??'')));const thicknessSpan=document.createElement('span');thicknessSpan.textContent=planningMetricText(metric.thicknessMm);const angleSpan=document.createElement('span');angleSpan.textContent=planningAngleText(metric.angleDeg);const statusEm=document.createElement('em');statusEm.textContent=planningStatusLabel(metric.status);row.append(labelSpan,thicknessSpan,angleSpan,statusEm);row.onclick=()=>metric.kind==='pin'?selectPin(metric.item):selectMiniPillar(metric.item);grid.append(row);}table.append(grid);}}
   refreshPlanningMarkerColors();
   if(buildReport)buildReport.planningReview={items:items.map(metric=>({kind:metric.kind,number:metric.number,label:metric.label,jaw:metric.jawName,gingivaThicknessMm:metric.thicknessMm,distanceToBoneMm:metric.depthMm,angleDeg:metric.angleDeg,estimatedDepthMm:metric.depthMm,nominalMm:metric.nominalMm,status:metric.status,source:metric.source}))};
 }
@@ -2864,7 +2927,7 @@ function refreshAutomaticPlanning(){
   card.dataset.status=result.status;
   if(badge){badge.textContent=result.label;badge.className=`automatic-planning-badge ${result.status}`;}
   if(summary)summary.textContent=result.summary;
-  if(checks){checks.replaceChildren();for(const item of result.checks){const row=document.createElement('div');row.className=`automatic-planning-check ${item.status}`;const mark=document.createElement('span');mark.className='automatic-planning-check-mark';mark.textContent=item.status==='ready'?'✓':item.status==='review'?'!':'•';const text=document.createElement('span');text.innerHTML=`<strong>${item.label}</strong><small>${item.detail}</small>`;row.append(mark,text);checks.append(row);}}
+  if(checks){checks.replaceChildren();for(const item of result.checks){const row=document.createElement('div');row.className=`automatic-planning-check ${item.status}`;const mark=document.createElement('span');mark.className='automatic-planning-check-mark';mark.textContent=item.status==='ready'?'✓':item.status==='review'?'!':'•';const text=document.createElement('span');const labelEl=document.createElement('strong');labelEl.textContent=String(item.label??'');const detailEl=document.createElement('small');detailEl.textContent=String(item.detail??'');text.append(labelEl,detailEl);row.append(mark,text);checks.append(row);}}
   if(next)next.textContent=`Próximo passo: ${result.nextAction}`;
   if(buildReport)buildReport.automaticPlanning={status:result.status,label:result.label,summary:result.summary,nextAction:result.nextAction,checks:result.checks.map(item=>({key:item.key,label:item.label,status:item.status,detail:item.detail,action:item.action||null})),surfaceClassification:importedSTLLayers.map(entry=>({file:entry.file?.name||null,role:entry.role,confidence:Number.isFinite(Number(entry.confidence))?Number(entry.confidence):null,mode:entry.classificationMode||entry.mesh.userData.classificationMode||null,reason:entry.classificationReason||entry.mesh.userData.classificationReason||null}))};
 }
@@ -3027,6 +3090,71 @@ function startSuperstructureBuild(){
   if($('#superstructureStatus'))$('#superstructureStatus').textContent=`Construindo barra superior (${modelMeta.name}) com cilindros nivelados…`;
   worker.postMessage({type:'superstructure',id:reqId,input:{miniPillars:payload,style:superstructureStyle,barWidthMm,barHeightMm,planeOffsetMm,tibaseRecess,tolerance:Number($('#meshTolerance')?.value)||.03}});
 }
+let superstructureFinish='metal';
+let castMetalMapsCache=null;
+function getCastMetalMaps(){
+  if(castMetalMapsCache)return castMetalMapsCache;
+  const size=512;
+  const roughCanvas=document.createElement('canvas');roughCanvas.width=roughCanvas.height=size;
+  const rctx=roughCanvas.getContext('2d');
+  rctx.fillStyle='#5c5c5c';rctx.fillRect(0,0,size,size);
+  // Procedural cast/milled chrome-cobalt micro-grain & fine directional lab polishing streaks
+  for(let y=0;y<size;y+=2){
+    const tone=76+Math.round(Math.sin(y*.19)*12+Math.cos(y*.07)*8);
+    rctx.fillStyle=`rgba(${tone},${tone},${tone},0.22)`;
+    rctx.fillRect(0,y,size,2);
+  }
+  for(let i=0;i<6500;i++){
+    const x=(i*73)%size, y=((i*197)+(i>>4)*31)%size;
+    const v=64+((i*37)%118);
+    rctx.fillStyle=`rgba(${v},${v},${v},0.34)`;
+    rctx.fillRect(x,y,2+(i%3),1+(i%2));
+  }
+  for(let i=0;i<900;i++){
+    const x=(i*131)%size, y=(i*89)%size, len=14+(i%44);
+    const v=110+((i*29)%80);
+    rctx.fillStyle=`rgba(${v},${v},${v},0.16)`;
+    rctx.fillRect(x,y,len,1);
+  }
+  const roughTex=new THREE.CanvasTexture(roughCanvas);
+  roughTex.wrapS=roughTex.wrapT=THREE.RepeatWrapping;
+  roughTex.repeat.set(3,3);
+  const bumpTex=new THREE.CanvasTexture(roughCanvas);
+  bumpTex.wrapS=bumpTex.wrapT=THREE.RepeatWrapping;
+  bumpTex.repeat.set(3,3);
+  castMetalMapsCache={roughTex,bumpTex};
+  return castMetalMapsCache;
+}
+function createSuperstructureMaterial(finish=superstructureFinish){
+  if(finish==='zirconia'){
+    return new THREE.MeshPhysicalMaterial({
+      color:0xf3f1ea,
+      metalness:.03,
+      roughness:.24,
+      clearcoat:.46,
+      clearcoatRoughness:.16,
+      envMap:metalEnvironment,
+      envMapIntensity:.85,
+      side:THREE.DoubleSide
+    });
+  }
+  const {roughTex,bumpTex}=getCastMetalMaps();
+  return new THREE.MeshPhysicalMaterial({
+    color:0xeef3f8,
+    emissive:0x36404c,
+    emissiveIntensity:.42,
+    metalness:.74,
+    roughness:.18,
+    roughnessMap:roughTex,
+    bumpMap:bumpTex,
+    bumpScale:.024,
+    envMap:metalEnvironment,
+    envMapIntensity:2.65,
+    clearcoat:.42,
+    clearcoatRoughness:.14,
+    side:THREE.DoubleSide
+  });
+}
 function receiveSuperstructure(data){
   if(data.id!==superstructureBuildId)return;
   if($('#buildSuperstructure')){$('#buildSuperstructure').disabled=false;$('#buildSuperstructure').textContent='Gerar barra superior';}
@@ -3042,7 +3170,15 @@ function receiveSuperstructure(data){
   g.setIndex(new THREE.BufferAttribute(r.indices,1));
   if(r.renderNormals)g.setAttribute('normal',new THREE.BufferAttribute(r.renderNormals,3));
   else g.computeVertexNormals();
-  const mat=new THREE.MeshPhysicalMaterial({color:0xcfd8e3,metalness:.92,roughness:.16,roughnessMap:metalMicrotexture,envMap:metalEnvironment,envMapIntensity:1.75,clearcoat:.28,clearcoatRoughness:.10,side:THREE.DoubleSide});
+  // Generate triplanar-like spherical/box UVs so the cast metal micro-grain renders seamlessly on every tooth & collar
+  const posAttr=g.attributes.position,uvs=new Float32Array(posAttr.count*2);
+  for(let i=0;i<posAttr.count;i++){
+    const x=posAttr.getX(i),y=posAttr.getY(i),z=posAttr.getZ(i);
+    uvs[i*2]=(x+z)*.085;
+    uvs[i*2+1]=(y+z*.35)*.085;
+  }
+  g.setAttribute('uv',new THREE.BufferAttribute(uvs,2));
+  const mat=createSuperstructureMaterial(superstructureFinish);
   superstructure=new THREE.Mesh(g,mat);
   superstructure.name='generated-superstructure';
   superstructure.userData.layerRole='superstructure';
@@ -3131,8 +3267,11 @@ if($('#singularTiBaseInput')){
   $('#singularTiBaseInput').addEventListener('change',async e=>{
     const file=e.target.files?.[0];
     if(!file)return;
+    if(file.size>50*1024*1024){toast('Use um STL de biblioteca menor que 50 MB.');return;}
     try{
       const geo=new STLLoader().parse(await file.arrayBuffer());
+      const pos=geo.attributes.position;
+      if(!pos?.count||pos.count%3||pos.array.some(v=>!Number.isFinite(v)))throw Error('STL Singular inválido.');
       geo.computeBoundingBox();
       const box=geo.boundingBox;
       const center=box.getCenter(new THREE.Vector3());
@@ -3733,6 +3872,18 @@ if($('#closeTermsOfUse'))$('#closeTermsOfUse').onclick=()=>setTermsModalOpen(fal
 if($('#declineTermsOfUse'))$('#declineTermsOfUse').onclick=()=>setTermsModalOpen(false);
 if($('#acceptTermsOfUseBtn'))$('#acceptTermsOfUseBtn').onclick=()=>{if($('#termsOfUseAccepted'))$('#termsOfUseAccepted').checked=true;setTermsModalOpen(false);syncClinicalReadiness();};
 if($('#termsOfUseOverlay'))$('#termsOfUseOverlay').onclick=e=>{if(e.target===$('#termsOfUseOverlay'))setTermsModalOpen(false);};
+const textScaleBtn=$('#textScaleToggle');
+function applyTextScale(large){
+  document.documentElement.dataset.textScale=large?'large':'normal';
+  if(textScaleBtn){textScaleBtn.setAttribute('aria-pressed',String(large));textScaleBtn.title=large?'Voltar ao tamanho padrão de texto e ícones':'Aumentar letras e ícones (modo leitura fácil)';}
+  try{localStorage.setItem('exoarc:textScale',large?'large':'normal');}catch{}
+}
+if(textScaleBtn){
+  let initialLarge=false;
+  try{initialLarge=localStorage.getItem('exoarc:textScale')==='large';}catch{}
+  applyTextScale(initialLarge);
+  textScaleBtn.onclick=()=>{const next=document.documentElement.dataset.textScale!=='large';applyTextScale(next);toast(next?'Modo texto e ícones grandes ativado.':'Tamanho padrão restaurado.');};
+}
 $('#exportReport').onclick=()=>{checkPlate();if(buildReport)download(JSON.stringify(buildReport,null,2),'relatorio-geometrico-'+buildReport.jaw+'.json','application/json');};
 if($('#exportProtocol'))$('#exportProtocol').onclick=()=>{checkPlate();if(!buildReport)return;const html=surgicalProtocolForReport(buildReport),url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),win=window.open(url,'_blank','noopener');if(!win)download(html,'ficha-cirurgica-'+buildReport.jaw+'.html','text/html;charset=utf-8');else setTimeout(()=>URL.revokeObjectURL(url),60000);toast('Ficha cirúrgica gerada.');};
 if($('#exportReviewPackage'))$('#exportReviewPackage').onclick=exportReviewPackage;

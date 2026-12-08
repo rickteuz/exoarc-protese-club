@@ -7,11 +7,12 @@ const clinicId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const caseId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const patientId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const userId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const sessionId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const origin = 'http://127.0.0.1:4175';
 
-function makeToken(aal = 'aal2') {
+function makeToken(aal = 'aal2', sid = sessionId) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${encode({ alg: 'none', typ: 'JWT' })}.${encode({ aal, sub: userId })}.test-signature`;
+  return `${encode({ alg: 'none', typ: 'JWT' })}.${encode({ aal, sub: userId, session_id: sid })}.test-signature`;
 }
 
 function environment({ limit = true } = {}) {
@@ -44,12 +45,15 @@ function environment({ limit = true } = {}) {
   };
 }
 
-async function request(path, { method = 'GET', token = makeToken(), requestOrigin = origin, headers = {}, billingAllowed = true } = {}, env) {
+async function request(path, { method = 'GET', token = makeToken(), requestOrigin = origin, headers = {}, billingAllowed = true, sessionVerified = true } = {}, env) {
   const r = environment();
   const activeEnv = env || r.env;
   globalThis.fetch = async (url, init = {}) => {
     if (String(url).endsWith('/auth/v1/user')) {
       return token ? Response.json({ id: userId }) : new Response('', { status: 401 });
+    }
+    if (String(url).endsWith('/rest/v1/rpc/exo_verified_session')) {
+      return Response.json(sessionVerified);
     }
     if (String(url).includes('/rest/v1/exo_cases?')) {
       return Response.json([{ id: caseId, clinic_id: clinicId, patient_id: patientId }]);
@@ -143,4 +147,40 @@ test('configures Stripe customer creation, unique addon idempotency, invoice syn
   assert.match(migrationSql, /exo_clinic_billing[\s\S]*exo_on_demand_purchases/);
   assert.match(migrationSql, /exo_has_patient_billing_access/);
   assert.match(migrationSql, /exo_cases_require_billing_insert/);
+});
+
+test('blocks R2 access with 403 when MFA session is revoked or session_id is missing', async () => {
+  const revoked = await request(`/v1/cases/${caseId}/objects?path=${clinicId}/${caseId}/mesh.stl`, { sessionVerified: false });
+  assert.equal(revoked.response.status, 403);
+  const noSid = await request(`/v1/cases/${caseId}/objects?path=${clinicId}/${caseId}/mesh.stl`, { token: makeToken('aal2', '') });
+  assert.equal(noSid.response.status, 403);
+});
+
+test('enforces HTTP security headers, production CORS gating, LGPD checkout minimization, CSP-safe print, and upload limits', async () => {
+  const [headersFile, billingShared, checkoutFn, portalApp, appJs, dicomView, dicomVol, indexHtml, portalHtml, termosHtml] = await Promise.all([
+    readFile(new URL('./_headers', import.meta.url), 'utf8'),
+    readFile(new URL('./supabase/functions/_shared/billing.ts', import.meta.url), 'utf8'),
+    readFile(new URL('./supabase/functions/create-billing-checkout/index.ts', import.meta.url), 'utf8'),
+    readFile(new URL('./portal-app.js', import.meta.url), 'utf8'),
+    readFile(new URL('./app.js', import.meta.url), 'utf8'),
+    readFile(new URL('./dicom-view.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('./dicom-volume.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('./index.html', import.meta.url), 'utf8'),
+    readFile(new URL('./portal.html', import.meta.url), 'utf8'),
+    readFile(new URL('./termos-de-uso.html', import.meta.url), 'utf8'),
+  ]);
+  assert.match(headersFile, /X-Frame-Options:\s*DENY/);
+  assert.match(headersFile, /X-Content-Type-Options:\s*nosniff/);
+  assert.match(headersFile, /Referrer-Policy:\s*no-referrer/);
+  assert.match(headersFile, /Strict-Transport-Security:/);
+  assert.match(headersFile, /Content-Security-Policy:/);
+  for (const html of [indexHtml, portalHtml, termosHtml]) {
+    assert.match(html, /<meta name="referrer" content="no-referrer">/);
+  }
+  assert.match(billingShared, /EXO_ALLOW_LOCAL_ORIGINS/);
+  assert.doesNotMatch(checkoutFn, /metadata\[patient_name\]/);
+  assert.doesNotMatch(portalApp, /<script>window\.onload/);
+  assert.match(appJs, /file\.size>50\*1024\*1024/);
+  assert.match(dicomView, /file\.size>768\*1024\*1024/);
+  assert.match(dicomVol, /totalUncompressed>maxFile/);
 });

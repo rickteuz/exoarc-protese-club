@@ -159,7 +159,7 @@ test('exposes visual superstructure bar models, TiBase toggle, calibrated Ø5mm/
   assert.match(app, /data-bar-model="serrated"/);
   assert.match(app, /data-bar-model="ringed"/);
   assert.match(app, /data-bar-model="hexagonal"/);
-  assert.match(app, /cupInnerDiameterMm:4\.9,cupWallThicknessMm:\.65/);
+  assert.match(app, /cupInnerDiameterMm:4\.1,cupWallThicknessMm:\.45/);
   assert.match(app, /function startSuperstructureBuild\(\)/);
   assert.match(app, /function exportSuperstructureStl\(\)/);
   assert.match(index, /id="miniPillarShowToggle"/);
@@ -188,4 +188,9 @@ test('keeps manufacturing STL export blocked while clinical release is unavailab
   assert.match(app, /if\(manufacturing&&!gate\?\.clinicalReleaseEligible\)/);
   assert.doesNotMatch(index, /Ciente dos riscos e falhas — liberar STL de fabricação/);
   assert.doesNotMatch(index, /Isenção Integral de Responsabilidade/);
+});
+
+test('exposes Aa text-scale toggle and touch-safe viewport guards', () => {
+  assert.match(index, /id="textScaleToggle"/);
+  assert.match(app, /multiTouchGesture/);
 });

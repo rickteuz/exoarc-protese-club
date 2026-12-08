@@ -79,7 +79,7 @@ export function computeVertexDistanceMap(
   }
 
   const projector = getProjector(surface?.triangles);
-  const stride = Math.max(1, Math.ceil(surfaceCount / 1800));
+  const stride = Math.max(1, Math.ceil(surfaceCount / 4000));
   const [tx, ty, tz] = translation;
   const hasNormals = Boolean(vertexNormals && vertexNormals.length >= vertexCount * 3);
   const exemptions = Array.isArray(exemptRegions) ? exemptRegions : [];
@@ -100,7 +100,7 @@ export function computeVertexDistanceMap(
     const vy = vertices[vi * 3 + 1] + ty;
     const vz = vertices[vi * 3 + 2] + tz;
 
-    if (pointInExemptRegion([vx, vy, vz], exemptions, .08, translation)) {
+    if (pointInExemptRegion([vx, vy, vz], exemptions, .35, translation)) {
       effectiveValues[vi] = Infinity;
       if (hasNormals) {
         surfaceNormalsPerVert[vi * 3] = 0;
@@ -173,7 +173,7 @@ export function computeVertexDistanceMap(
       const nx = surfaceNormalsPerVert[vi * 3];
       const ny = surfaceNormalsPerVert[vi * 3 + 1];
       const nz = surfaceNormalsPerVert[vi * 3 + 2];
-      let bestLatSq = 2.25;
+      let bestLatSq = 1.25;
       let matched = false;
       let matchedDist = evalDist;
       for (let ti = 0; ti < tissueIndices.length; ti += tissueStride) {
@@ -182,7 +182,7 @@ export function computeVertexDistanceMap(
         const dy = vy - (vertices[ui * 3 + 1] + ty);
         const dz = vz - (vertices[ui * 3 + 2] + tz);
         const axial = dx * nx + dy * ny + dz * nz;
-        if (axial <= 0.15) continue;
+        if (axial <= 0.15 || axial > 3.0) continue;
         const latSq = dx * dx + dy * dy + dz * dz - axial * axial;
         if (latSq < bestLatSq) {
           bestLatSq = latSq;

@@ -1124,6 +1124,7 @@ function resetExam(){
 }
 function openArchive(file,seriesIndex=0,objectPath=null){
   if(!file)return;
+  if(file.size>768*1024*1024){showError('Escolha um pacote DICOM menor que 768 MB.');return;}
   activateStage();
   resetExam();
   activeArchiveFile=file;

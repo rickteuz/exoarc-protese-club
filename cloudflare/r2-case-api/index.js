@@ -39,7 +39,15 @@ async function authorize(request, env, caseId) {
   } catch {
     throw new Response('Sessão inválida.', { status: 401 });
   }
-  if (claims.aal !== 'aal2') throw new Response('A verificação em duas etapas é obrigatória.', { status: 403 });
+  if (claims.aal !== 'aal2' || !UUID.test(claims.session_id || '')) throw new Response('A verificação em duas etapas é obrigatória.', { status: 403 });
+  const sessionResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/exo_verified_session`, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ p_user: user.id, p_session: claims.session_id }),
+  });
+  if (!sessionResponse.ok) throw new Response('Não foi possível validar a sessão MFA.', { status: 502 });
+  const sessionVerified = await sessionResponse.json();
+  if (sessionVerified !== true) throw new Response('Sessão MFA expirada ou revogada.', { status: 403 });
   const caseResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/exo_cases?id=eq.${caseId}&select=id,clinic_id,patient_id`, { headers });
   if (!caseResponse.ok) throw new Response('Não foi possível validar o acesso ao caso.', { status: 502 });
   const cases = await caseResponse.json();

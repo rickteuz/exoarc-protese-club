@@ -1,6 +1,14 @@
 export function alignSurfaceNormalsToPins(surface, points) {
   const count = Math.min(Math.floor((surface?.positions?.length || 0) / 3), Math.floor((surface?.normals?.length || 0) / 3));
   if (!count || !Array.isArray(points) || !points.length) return surface;
+  let meanNx = 0, meanNy = 0, meanNz = 0;
+  for (const pin of points) {
+    meanNx += pin.normal[0];
+    meanNy += pin.normal[1];
+    meanNz += pin.normal[2];
+  }
+  const meanLen = Math.hypot(meanNx, meanNy, meanNz) || 1;
+  meanNx /= meanLen; meanNy /= meanLen; meanNz /= meanLen;
   const aligned = new Float32Array(surface.normals);
   for (let i = 0; i < count; i++) {
     const px = surface.positions[i * 3], py = surface.positions[i * 3 + 1], pz = surface.positions[i * 3 + 2];
@@ -10,13 +18,16 @@ export function alignSurfaceNormalsToPins(surface, points) {
       const d = dx * dx + dy * dy + dz * dz;
       if (d < bestSq) { bestSq = d; bestPin = pin; }
     }
-    const dot = aligned[i * 3] * bestPin.normal[0] + aligned[i * 3 + 1] * bestPin.normal[1] + aligned[i * 3 + 2] * bestPin.normal[2];
-    // Só inverta quando a discordância for clara. Normais quase tangenciais
-    // não têm confiança suficiente para decidir o lado da superfície.
-    if (dot < -0.25) {
-      aligned[i * 3] = -aligned[i * 3];
-      aligned[i * 3 + 1] = -aligned[i * 3 + 1];
-      aligned[i * 3 + 2] = -aligned[i * 3 + 2];
+    const nx = aligned[i * 3], ny = aligned[i * 3 + 1], nz = aligned[i * 3 + 2];
+    const dot = nx * bestPin.normal[0] + ny * bestPin.normal[1] + nz * bestPin.normal[2];
+    const globalDot = nx * meanNx + ny * meanNy + nz * meanNz;
+    // Só inverta quando a discordância for clara e não contradisser a normal
+    // oclusal global da arcada (evita que um parafuso vestibular inclinado
+    // inverta a normal da crista gengival adjacente gerando falso vermelho).
+    if (dot < -0.25 && globalDot < 0.2) {
+      aligned[i * 3] = -nx;
+      aligned[i * 3 + 1] = -ny;
+      aligned[i * 3 + 2] = -nz;
     }
   }
   return { ...surface, normals: aligned };
@@ -30,7 +41,7 @@ export function signedSurfaceClearance(vertices, surface, maxSamples = 1200, tra
   const projectTriangle = createSurfaceProjector(surface?.triangles);
   for (let vi = 0; vi < vertexCount; vi += stride) {
     const vx = vertices[vi * 3] + translation[0], vy = vertices[vi * 3 + 1] + translation[1], vz = vertices[vi * 3 + 2] + translation[2];
-    if (pointInExemptRegion([vx, vy, vz], exemptRegions, .08, translation)) continue;
+    if (pointInExemptRegion([vx, vy, vz], exemptRegions, .35, translation)) continue;
     let nearest = Infinity, index = 0;
     for (let si = 0; si < count; si += surfaceStride) {
       const dx = vx - surface.positions[si * 3], dy = vy - surface.positions[si * 3 + 1], dz = vz - surface.positions[si * 3 + 2], distance = dx * dx + dy * dy + dz * dz;
@@ -46,6 +57,6 @@ export function signedSurfaceClearance(vertices, surface, maxSamples = 1200, tra
 }
 import { createSurfaceProjector } from './surface-projector.mjs?v=4';
 import * as THREE from './vendor/three/build/three.module.js';
-import { MAX_GINGIVA_PENETRATION_MM, pointInExemptRegion } from './distance-map.mjs?v=9';
+import { MAX_GINGIVA_PENETRATION_MM, pointInExemptRegion } from './distance-map.mjs?v=10';
 
 

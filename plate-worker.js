@@ -1,9 +1,9 @@
-import {signedSurfaceClearance,alignSurfaceNormalsToPins} from './surface-clearance.mjs?v=8';
-import {computeVertexDistanceMap,MAX_GINGIVA_PENETRATION_MM} from './distance-map.mjs?v=9';
+import {signedSurfaceClearance,alignSurfaceNormalsToPins} from './surface-clearance.mjs?v=9';
+import {computeVertexDistanceMap,MAX_GINGIVA_PENETRATION_MM} from './distance-map.mjs?v=10';
 import * as THREE from './vendor/three/build/three.module.js';
 const revision=new URL(import.meta.url).searchParams.get('rev')||'initial';
-const geometryReady=import(`./plate-geometry.mjs?v=48&rev=${encodeURIComponent(revision)}`);
-const superstructureReady=import(`./superstructure-geometry.mjs?v=2&rev=${encodeURIComponent(revision)}`);
+const geometryReady=import(`./plate-geometry.mjs?v=49&rev=${encodeURIComponent(revision)}`);
+const superstructureReady=import(`./superstructure-geometry.mjs?v=7&rev=${encodeURIComponent(revision)}`);
 const prosthesisFitReady=import(`./prosthesis-fit.mjs?v=2&rev=${encodeURIComponent(revision)}`);
 let cachedSurface=null,cachedSurfaceRevision=-1;
 let activeRequestId=null;

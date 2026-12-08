@@ -28,9 +28,12 @@ async function* archiveFiles(file){
     try{
       const entries=await zip.getEntries();
       if(entries.length>12000)throw Error('O pacote contém arquivos demais.');
+      let totalUncompressed=0;
       for(const entry of entries){
         if(entry.directory||!candidate(entry.filename))continue;
         checkSize(entry.uncompressedSize);
+        totalUncompressed+=entry.uncompressedSize;
+        if(totalUncompressed>maxFile)throw Error('O conteúdo DICOM ultrapassa o limite de importação.');
         if(entry.encrypted)throw Error('Extraia o ZIP protegido por senha antes de importar.');
         yield {name:entry.filename,bytes:await entry.getData(new Uint8ArrayWriter(),{checkSignature:true})};
       }

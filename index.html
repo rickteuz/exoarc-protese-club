@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#1a0f0d">
   <title>ExoArc · Editor 3D</title>
   <script>
@@ -21,7 +22,7 @@
   </script>
   <script src="./theme.js?v=2"></script>
     <link rel="stylesheet" href="./dicom-view.css?v=81">
-  <link rel="stylesheet" href="./styles.css?v=87">
+  <link rel="stylesheet" href="./styles.css?v=92">
 </head>
 <body>
 <div class="app-shell">
@@ -38,6 +39,7 @@
     <div class="top-actions" aria-label="Ações do editor">
       <button class="ghost-button icon-button" id="savePatientCase" type="button" aria-label="Salvar planejamento do paciente" title="Salvar planejamento do paciente" disabled hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12l4 4v14H3V3h2zm2 0v6h10V3M7 21v-8h10v8"/></svg><span class="sr-only">Salvar planejamento</span></button>
       <span id="caseSaveStatus" class="case-save-status" role="status" aria-live="polite" hidden></span>
+      <button class="ghost-button icon-button text-scale-toggle" id="textScaleToggle" type="button" aria-label="Alternar tamanho do texto e ícones" title="Aumentar letras e ícones (modo leitura fácil)" aria-pressed="false"><span>Aa</span></button>
       <button class="ghost-button icon-button theme-toggle" data-theme-toggle type="button"></button>
       <a class="ghost-button icon-button portal-link" href="./portal.html" aria-label="Voltar ao painel da clínica" title="Voltar ao painel da clínica"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-6v-6h-4v6H4zM2 10l10-8 10 8"/></svg><span class="sr-only">Painel da clínica</span></a>
       <button class="ghost-button icon-button" id="openDicomExam" type="button" aria-label="Abrir tomografia" title="Abrir tomografia"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h3m3 0h2"/></svg><span class="sr-only">Abrir tomografia</span></button>
@@ -401,12 +403,12 @@
                   <small>Eixo vertical ↑</small>
                 </span>
               </label>
-              <label class="visual-toggle-tile" title="Copinho padrão com cavidade interna Ø 4,9 mm e parede de 0,65 mm">
+              <label class="visual-toggle-tile" title="Copinho ajustado à largura do mini pilar (Ø ext. 5,0 mm · cavidade Ø 4,1 mm · parede 0,45 mm)">
                 <input id="miniPillarCupStandard" type="checkbox" checked>
                 <span class="tile-body">
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/></svg>
-                  <strong>Copinho Ø4,9</strong>
-                  <small>Parede 0,65 mm</small>
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="4.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/></svg>
+                  <strong>Copinho Ø5,0</strong>
+                  <small>Rente ao pilar</small>
                 </span>
               </label>
             </div>
@@ -658,8 +660,8 @@
     </div>
   </div>
 </div>
-    <script type="module" src="./app.js?v=187"></script>
-    <script type="module" src="./dicom-view.mjs?v=94"></script>
+    <script type="module" src="./app.js?v=198"></script>
+    <script type="module" src="./dicom-view.mjs?v=95"></script>
 <script type="module" src="./editor-case.bundle.js?v=9"></script>
 </body>
 </html>
