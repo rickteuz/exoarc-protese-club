@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import worker from './cloudflare/r2-case-api/index.js';
+import { createHash } from 'node:crypto';
+import worker, { validateUploadMetadata, validateFileSignature, inspectFirstPart } from './cloudflare/r2-case-api/index.js';
 
 const clinicId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const caseId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -112,10 +113,64 @@ test('rate-limits authenticated storage requests', async () => {
   assert.equal(response.status, 429);
 });
 
+test('rate-limits unauthenticated storage requests before querying Supabase', async () => {
+  const env = environment().env;
+  env.CASE_EDGE_RATE_LIMIT = { limit: async () => ({ success: false }) };
+  const { response } = await request(`/v1/cases/${caseId}/objects?path=${clinicId}/${caseId}/mesh.stl`, { token: '' }, env);
+  assert.equal(response.status, 429);
+});
+
+test('Vercel serves restrictive headers and only the reviewed inline import map', async () => {
+  const config = JSON.parse(await readFile(new URL('./vercel.json', import.meta.url), 'utf8'));
+  const globalHeaders = Object.fromEntries(config.headers.find((item) => item.source === '/(.*)').headers.map(({ key, value }) => [key, value]));
+  assert.equal(globalHeaders['X-Content-Type-Options'], 'nosniff');
+  assert.equal(globalHeaders['X-Frame-Options'], 'DENY');
+  assert.match(globalHeaders['Content-Security-Policy'], /frame-ancestors 'none'/);
+  assert.doesNotMatch(globalHeaders['Content-Security-Policy'].match(/script-src ([^;]+)/)?.[1] || '', /'unsafe-inline'/);
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  const inline = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)].filter(([, , body]) => body.trim());
+  assert.equal(inline.length, 1);
+  assert.match(inline[0][1], /type="importmap"/);
+  const hash = createHash('sha256').update(inline[0][2]).digest('base64');
+  assert.ok(globalHeaders['Content-Security-Policy'].includes(`'sha256-${hash}'`));
+});
+
 test('caps multipart upload parts and only accepts safe stored MIME types', async () => {
   const path = `/v1/cases/${caseId}/multipart?path=${clinicId}/${caseId}/mesh.stl&uploadId=upload-1&partNumber=1`;
   const tooLarge = await request(path, { method: 'PUT', headers: { 'content-length': String(16 * 1024 * 1024 + 1) } });
   assert.equal(tooLarge.response.status, 400);
+});
+
+test('server rejects oversized, mislabeled and unsupported clinical uploads', () => {
+  const key = `${clinicId}/${caseId}/scan.pdf`;
+  assert.equal(validateUploadMetadata(key, 'application/pdf', 50 * 1024 * 1024), 'application/pdf');
+  assert.equal(validateUploadMetadata(key, 'application/pdf', 50 * 1024 * 1024 + 1), null);
+  assert.equal(validateUploadMetadata(key, 'image/png', 1024), null);
+  assert.equal(validateUploadMetadata(`${clinicId}/${caseId}/script.html`, 'text/html', 1024), null);
+  assert.equal(validateUploadMetadata(`${clinicId}/${caseId}/scan.dcm`, 'application/octet-stream', 1024), 'application/dicom');
+});
+
+test('server checks file signatures before accepting the first upload part', () => {
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(validateFileSignature('scan.png', png, 200), true);
+  assert.equal(validateFileSignature('scan.png', new TextEncoder().encode('<script>'), 200), false);
+  assert.equal(validateFileSignature('report.pdf', new TextEncoder().encode('%PDF-1.7'), 200), true);
+  assert.equal(validateFileSignature('report.pdf', new TextEncoder().encode('<html>'), 200), false);
+  const binaryStl = new Uint8Array(84);
+  new DataView(binaryStl.buffer).setUint32(80, 2, true);
+  assert.equal(validateFileSignature('mesh.stl', binaryStl, 184), true);
+  assert.equal(validateFileSignature('mesh.stl', binaryStl, 185), false);
+});
+
+test('file inspection replays every upload byte after validating a fragmented header', async () => {
+  const chunks = [Uint8Array.from([137, 80, 78]), Uint8Array.from([71, 13, 10, 26, 10]), new Uint8Array(132).fill(5)];
+  const body = new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); } });
+  const checked = await inspectFirstPart(body, 'scan.png', 140);
+  assert.ok(checked);
+  const received = new Uint8Array(await new Response(checked).arrayBuffer());
+  assert.deepEqual(received, Uint8Array.from(chunks.flatMap((chunk) => [...chunk])));
+  const invalid = await inspectFirstPart(new Response('<html>attack</html>').body, 'scan.png', 19);
+  assert.equal(invalid, null);
 });
 
 test('blocks R2 access with 402 when clinic subscription and patient on-demand access are inactive', async () => {

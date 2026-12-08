@@ -7,10 +7,76 @@ const JSON_HEADERS = {
   'x-frame-options': 'DENY',
 };
 const MAX_PART_BYTES = 16 * 1024 * 1024;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const UPLOAD_TYPES = Object.freeze({
+  stl: ['model/stl', 'application/sla', 'application/octet-stream'],
+  dcm: ['application/dicom', 'application/octet-stream'],
+  dicom: ['application/dicom', 'application/octet-stream'],
+  pdf: ['application/pdf'],
+  jpg: ['image/jpeg'],
+  jpeg: ['image/jpeg'],
+  png: ['image/png'],
+  webp: ['image/webp'],
+});
 const ALLOWED_CONTENT_TYPES = new Set([
   'application/dicom', 'application/octet-stream', 'application/pdf', 'application/sla',
   'image/jpeg', 'image/png', 'image/webp', 'model/stl',
 ]);
+
+export function validateUploadMetadata(key, requestedType, bytes) {
+  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_FILE_BYTES) return null;
+  const extension = key.split('/').at(-1)?.split('.').at(-1)?.toLowerCase();
+  const accepted = UPLOAD_TYPES[extension];
+  if (!accepted || !accepted.includes(requestedType)) return null;
+  return extension === 'dcm' || extension === 'dicom' ? 'application/dicom' :
+    extension === 'stl' ? 'model/stl' : accepted[0];
+}
+
+export function validateFileSignature(key, sample, totalBytes) {
+  const extension = key.split('.').at(-1)?.toLowerCase();
+  const has = (bytes, offset = 0) => bytes.every((byte, index) => sample[offset + index] === byte);
+  if (extension === 'png') return has([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (extension === 'jpg' || extension === 'jpeg') return has([255, 216, 255]);
+  if (extension === 'pdf') return has([37, 80, 68, 70, 45]);
+  if (extension === 'webp') return has([82, 73, 70, 70]) && has([87, 69, 66, 80], 8);
+  if (extension === 'stl') {
+    if (sample.length >= 84 && 84 + new DataView(sample.buffer, sample.byteOffset, sample.byteLength).getUint32(80, true) * 50 === totalBytes) return true;
+    return new TextDecoder().decode(sample.subarray(0, 132)).replace(/^\uFEFF/, '').trimStart().toLowerCase().startsWith('solid');
+  }
+  // DICOM datasets without a Part 10 preamble are valid; the importer performs
+  // structural validation after upload. Reject only an implausibly short file.
+  if (extension === 'dcm' || extension === 'dicom') return totalBytes >= 132;
+  return false;
+}
+
+export async function inspectFirstPart(body, key, totalBytes) {
+  const reader = body.getReader();
+  const sample = new Uint8Array(Math.min(132, totalBytes));
+  const chunks = [];
+  let copied = 0;
+  while (copied < sample.length) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    const take = Math.min(value.length, sample.length - copied);
+    sample.set(value.subarray(0, take), copied);
+    copied += take;
+  }
+  if (copied < sample.length || !validateFileSignature(key, sample, totalBytes)) {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
+  let replayed = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      if (replayed < chunks.length) return controller.enqueue(chunks[replayed++]);
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+}
 
 function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...headers } });
@@ -172,6 +238,9 @@ export default {
     if (request.method === 'OPTIONS') return corsResponse(request, env);
     if (headers['access-control-allow-origin'] === 'null') return json({ error: 'Origem não autorizada.' }, 403, headers);
     try {
+      if (env.CASE_EDGE_RATE_LIMIT && !(await env.CASE_EDGE_RATE_LIMIT.limit({ key: request.headers.get('CF-Connecting-IP') || 'unknown' })).success) {
+        return json({ error: 'Muitas solicitações. Aguarde um minuto.' }, 429, headers);
+      }
       const url = new URL(request.url);
       const match = url.pathname.match(/^\/v1\/cases\/([0-9a-f-]+)\/(multipart|objects)$/i);
       if (!match) return json({ error: 'Rota não encontrada.' }, 404, headers);
@@ -183,9 +252,9 @@ export default {
 
       if (action === 'multipart' && request.method === 'POST' && !url.searchParams.has('uploadId')) {
         const requestedType = (url.searchParams.get('contentType') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
-        const contentType = ALLOWED_CONTENT_TYPES.has(requestedType) ? requestedType : 'application/octet-stream';
         const bytes = Number(url.searchParams.get('bytes'));
-        if (!Number.isSafeInteger(bytes) || bytes <= 0) return json({ error: 'Informe o tamanho do arquivo.' }, 400, headers);
+        const contentType = validateUploadMetadata(key, requestedType, bytes);
+        if (!contentType) return json({ error: 'Tipo ou tamanho de arquivo inválido.' }, 400, headers);
         const reservation = await storageAccount(env, 'reserve', record, key, { bytes });
         let upload;
         try {
@@ -211,8 +280,10 @@ export default {
           const reserved = await storageAccount(env, 'part', record, key, { upload_id: uploadId });
           const expected = Math.min(MAX_PART_BYTES, reserved.bytes - (partNumber - 1) * MAX_PART_BYTES);
           if (expected !== partSize) return json({ error: 'Parte fora do tamanho reservado.' }, 400, headers);
+          const source = partNumber === 1 ? await inspectFirstPart(request.body, key, reserved.bytes) : request.body;
+          if (!source) return json({ error: 'Assinatura do arquivo inválida.' }, 400, headers);
           const fixed = new FixedLengthStream(expected);
-          const transfer = request.body.pipeTo(fixed.writable);
+          const transfer = source.pipeTo(fixed.writable);
           const [part] = await Promise.all([upload.uploadPart(partNumber, fixed.readable), transfer]);
           return json({ partNumber: part.partNumber, etag: part.etag }, 200, headers);
         }
