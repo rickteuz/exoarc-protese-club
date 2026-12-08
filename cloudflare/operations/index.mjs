@@ -13,6 +13,7 @@ export const SAFE_HEADERS = {
 };
 const PARSE_MAX = 8192;
 const READS = new Set(['identity','dashboard','clinics','clinic','users','storage','audit','health','staff','plan_versions']);
+const DEBUG_READS = new Set(['debug','debug_security']);
 const WRITES = new Set(['benefit','benefit_expire','limits','clinic_status','recovery','revocation','user_status','request_change','approve_change']);
 const FRESH_SESSION_WRITES = new Set(['stripe_apply','stripe_end_apply','stripe_catalog_publish','approve_change','export_clinics']);
 
@@ -229,6 +230,22 @@ export async function handleOperations(request, env, deps = {}) {
     const operator = await verify(request,env,fetcher,call,identity.email);
     if (!operator) return json({ error:'Entre com a senha do Supabase.',code:'login_required',email:identity.email },
       401,{'set-cookie':clearOperatorCookie()});
+    if (request.method === 'GET' && DEBUG_READS.has(endpoint)) {
+      return json({
+        ok: true,
+        checks: {
+          https: url.protocol === 'https:',
+          originGuard: true,
+          cloudflareAccess: true,
+          mfaSession: true,
+          sessionCookie: true,
+          operationsRateLimit: Boolean(env.OPS_RATE_LIMIT),
+          loginRateLimit: Boolean(env.OPS_LOGIN_RATE_LIMIT),
+          caseStorage: Boolean(env.CASE_FILES),
+        },
+        generatedAt: new Date().toISOString(),
+      });
+    }
     if (request.method === 'POST' && FRESH_SESSION_WRITES.has(endpoint) && Date.now()/1000 - Math.min(identity.issuedAt,operator.issuedAt) > 900) {
       return json({ error:'Renove sua sessão para confirmar esta operação.',code:'reauth_required' },403);
     }

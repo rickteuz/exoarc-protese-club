@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import worker, { validateUploadMetadata, validateFileSignature, inspectFirstPart } from './cloudflare/r2-case-api/index.js';
+import { scanTrackedFiles } from './scripts/check-public-secrets.mjs';
 
 const clinicId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const caseId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -133,6 +134,21 @@ test('Vercel serves restrictive headers and only the reviewed inline import map'
   assert.match(inline[0][1], /type="importmap"/);
   const hash = createHash('sha256').update(inline[0][2]).digest('base64');
   assert.ok(globalHeaders['Content-Security-Policy'].includes(`'sha256-${hash}'`));
+});
+
+test('keeps environment files private and exposes legal documents in authentication/settings', async () => {
+  const [portalApp, privacyHtml, termsHtml, envExample] = await Promise.all([
+    readFile(new URL('./portal-app.js', import.meta.url), 'utf8'),
+    readFile(new URL('./politica-de-privacidade.html', import.meta.url), 'utf8'),
+    readFile(new URL('./termos-de-uso.html', import.meta.url), 'utf8'),
+    readFile(new URL('./.env.example', import.meta.url), 'utf8'),
+  ]);
+  assert.deepEqual(await scanTrackedFiles(), []);
+  assert.match(envExample, /sb_publishable_replace-this-value/);
+  assert.match(portalApp, /politica-de-privacidade\.html/);
+  assert.match(portalApp, /termos-de-uso\.html/);
+  assert.match(privacyHtml, /Dados de saúde podem ser dados pessoais sensíveis/);
+  assert.match(termsHtml, /Nenhuma cláusula deste documento exclui ou reduz responsabilidades obrigatórias/);
 });
 
 test('caps multipart upload parts and only accepts safe stored MIME types', async () => {

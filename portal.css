@@ -94,6 +94,9 @@ html[data-theme="dark"] .brand-logo { filter: brightness(0) invert(1); }
 .form-message[data-kind="error"] { color: #f0a298; }
 .form-message[data-kind="success"] { color: #93d2ac; }
 .privacy-line { margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--line); color: #a79285; font-size: 12px; }
+.auth-legal-links { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-top: 17px; font-size: 12px; }
+.auth-legal-links a, .settings-document-link { color: #ee956d; text-underline-offset: 3px; }
+.auth-legal-links a:hover, .settings-document-link:hover { color: #ffc1a4; }
 
 .onboarding-wrap { display: grid; min-height: 100vh; place-items: center; padding: 28px; background: radial-gradient(ellipse at 50% 0%, rgba(190,81,42,.13), transparent 55%), var(--bg); }
 .onboarding-card { width: min(100%, 580px); padding: clamp(23px, 5vw, 42px); border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 24px 80px rgba(0,0,0,.23); }

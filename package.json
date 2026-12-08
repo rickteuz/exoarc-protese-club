@@ -12,7 +12,8 @@
     "serve:dicom": "node scripts/serve-dicom-validation.mjs",
     "build:operations": "node scripts/build-operations.mjs",
     "serve:operations": "node scripts/serve-operations.mjs",
-    "check:operations-db": "node scripts/check-operations-db.mjs"
+    "check:operations-db": "node scripts/check-operations-db.mjs",
+    "security:scan": "node scripts/check-public-secrets.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0"

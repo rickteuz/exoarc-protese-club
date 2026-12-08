@@ -9,6 +9,8 @@ O repositório é privado e deve continuar privado. O sistema lida com planejame
 - Dumps de banco, tokens, credenciais, certificados ou arquivos de sessão.
 - `node_modules/`, bundles e configurações geradas.
 
+O arquivo `.env.local` é ignorado pelo Git e não é versionado. A chave `sb_publishable_` pode aparecer no bundle do navegador porque é uma chave pública limitada pelo Supabase; isso não se aplica a `service_role`, Stripe, R2 ou outros segredos. Rode `npm run security:scan` antes de cada publicação para bloquear arquivos de ambiente rastreados e padrões conhecidos de credenciais.
+
 ## Configuração
 
 O navegador usa apenas a chave publishable definida em `.env.local`. Chaves `service_role`, segredos Stripe e credenciais Cloudflare devem permanecer em Edge Functions, Workers ou secrets do ambiente de deploy.
@@ -23,9 +25,14 @@ O navegador usa apenas a chave publishable definida em `.env.local`. Chaves `ser
 - **Senhas e segredos:** Supabase Auth armazena hashes bcrypt com salt, segundo a documentação do provedor. A proteção contra senhas vazadas aparece desativada no consultor do projeto e precisa ser habilitada em Auth. A busca local por padrões de chaves privadas e credenciais de produção não encontrou correspondências nos arquivos de código examinados; esse resultado não substitui scanner de histórico Git e rotação de segredos expostos.
 - **Arquivos e entradas:** a API R2 agora restringe extensões, MIME correspondente e tamanho total de 50 MB e verifica a assinatura inicial antes de aceitar a primeira parte. PDFs e DICOM precisam de validação estrutural profunda, antivírus/sandbox e revisão de limites de descompressão antes de serem considerados seguros para processamento automatizado. Downloads são anexos com `nosniff`.
 - **XSS e erros:** páginas Vercel têm CSP sem JavaScript inline genérico e conteúdo dinâmico sensível passa por escape ou `textContent` nos fluxos revisados. A biblioteca de extração RAR de DICOM ainda usa `new Function`, portanto a CSP mantém `unsafe-eval` para preservar esse recurso; substituí-la é uma pendência. APIs devolvem erros genéricos para falhas internas.
+- **Diagnóstico:** as rotas `GET /api/debug` e `GET /api/debug_security` ficam atrás de Cloudflare Access, sessão atual do operador e controle de origem da aplicação. Elas devolvem somente booleanos de configuração e data de geração; não retornam tokens, chaves, e-mails, dados de pacientes ou conteúdo do banco.
 - **Criptografia:** TLS protege o tráfego e Supabase/R2 fornecem criptografia em repouso. Não há criptografia de campos clínicos controlada pelo aplicativo. Para adicioná-la, definir gestão de chaves, rotação, recuperação e migração de dados antes de alterar o armazenamento.
 
 Os itens acima descrevem controles verificados no código ou no provedor e pendências específicas; não constituem certificação para uso clínico.
+
+### Termos e política
+
+`termos-de-uso.html` e `politica-de-privacidade.html` estão vinculados na tela de login e em Configurações. Os textos deixam explícitos o caráter de apoio, a revisão profissional, a necessidade de validação clínica/regulatória e a responsabilidade da clínica. Eles não tentam excluir direitos obrigatórios nem substituem a revisão jurídica da identidade da operadora, contatos, bases legais, contratos e foro.
 
 ### Publicação coordenada da API de arquivos
 

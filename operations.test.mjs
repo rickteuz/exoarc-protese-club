@@ -51,6 +51,21 @@ test('requires the dedicated origin, Access identity and current staff permissio
   assert.equal((await handleOperations(new Request(api + 'dashboard', { headers }), env, forbidden)).status, 403);
 });
 
+test('debug reads require an operator session and expose only control booleans', async () => {
+  const headers = { 'Cf-Access-Jwt-Assertion': await assertion() };
+  const deps = { fetch: loadKeys, verifyOperatorSession: verifiedOperator, rpc: async () => assert.fail('Debug must not call the database') };
+  const unauthenticated = await handleOperations(new Request(api + 'debug_security'), env, deps);
+  assert.equal(unauthenticated.status, 401);
+  const response = await handleOperations(new Request(api + 'debug_security', { headers }), { ...env, OPS_RATE_LIMIT: { limit: async () => ({ success: true }) } }, deps);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(typeof body.checks.https, 'boolean');
+  assert.equal(body.checks.operationsRateLimit, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(body, 'token'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(body, 'secret'), false);
+});
+
 test('serves the console shell only on its configured route after Cloudflare Access', async () => {
   const headers = { 'Cf-Access-Jwt-Assertion':await assertion() };
   const entry = origin + opsPath;

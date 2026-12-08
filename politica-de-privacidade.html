@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>ExoArc · Política de privacidade</title>
+  <link rel="stylesheet" href="./legal.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div><span class="kicker">ExoArc · Política de privacidade (Versão 2026-12-v1)</span><h1>Como tratamos os dados</h1></div>
+      <div class="actions"><button type="button" id="printNotice">Imprimir / Salvar PDF</button><button type="button" id="closeNotice">Fechar</button></div>
+    </header>
+    <p><strong>Importante:</strong> este documento descreve a arquitetura atual e deve ser completado com a identidade jurídica, contatos, encarregado e prazos aprovados pela operadora antes do uso em produção. Não substitui orientação jurídica ou regulatória.</p>
+    <h2>Quem decide e quem opera</h2>
+    <p>A clínica e o profissional que carregam dados de pacientes normalmente definem as finalidades e atuam como <strong>controladores</strong>. A ExoArc/HG Tech pode atuar como operadora, processando os dados somente conforme instruções e contrato aplicável. A confirmação dessa divisão, dos contatos e das bases legais deve ser feita pela clínica e pela operadora.</p>
+    <h2>Dados tratados</h2>
+    <ul><li>Conta, e-mail, perfil profissional, clínica, faturamento e registros de segurança.</li><li>Identificadores e dados de contato de pacientes inseridos pela clínica.</li><li>Arquivos STL, DICOM, PDFs, imagens, anotações e resultados de planejamento enviados ao caso.</li><li>Logs técnicos, auditoria, sessão, limites de armazenamento e eventos de acesso.</li></ul>
+    <p>Dados de saúde podem ser dados pessoais sensíveis. A clínica deve definir e documentar a base legal adequada, informar o paciente quando necessário e limitar o envio ao mínimo necessário.</p>
+    <h2>Finalidades e compartilhamento</h2>
+    <p>Usamos os dados para autenticar usuários, armazenar e exibir casos, executar o planejamento solicitado, aplicar segurança, suporte, auditoria, cobrança contratada e retenção/exclusão. Provedores de infraestrutura podem processar dados em nome da operadora, incluindo Supabase (autenticação/banco), Cloudflare R2/Workers (arquivos), Vercel (hospedagem) e Stripe (somente cobrança, quando habilitada). Não vendemos dados nem os usamos para publicidade.</p>
+    <h2>Segurança, localização e retenção</h2>
+    <p>O sistema aplica HTTPS, controle de origem, autenticação multifator, RLS, limites de requisição, logs e armazenamento privado. Criptografia em trânsito e em repouso é fornecida pelos provedores; criptografia de campos sob controle exclusivo da aplicação ainda requer configuração específica. Transferências internacionais, suboperadores, retenção de 90 dias no plano On Demand e retenção permanente em planos devem ser confirmadas em contrato e no ambiente contratado.</p>
+    <h2>Direitos e solicitações</h2>
+    <p>O titular pode exercer os direitos previstos na LGPD por meio da clínica controladora. Solicitações de acesso, correção, eliminação, portabilidade, informação sobre compartilhamento ou revogação devem ser encaminhadas ao contato definido pela clínica e, quando aplicável, à operadora: <strong>[preencher e-mail do encarregado/controlador]</strong>.</p>
+    <h2>Incidentes e alterações</h2>
+    <p>Incidentes serão investigados, contidos e comunicados conforme a legislação, contratos e avaliação de risco. Esta política pode ser atualizada; a versão vigente e a data de revisão ficam indicadas no cabeçalho. Não carregue dados reais em testes ou demonstrações sem autorização e salvaguardas apropriadas.</p>
+    <footer>ExoArc · Política de privacidade · Versão 2026-12-v1 · <a href="./termos-de-uso.html">Termos de uso</a></footer>
+  </main>
+  <script src="./termos-de-uso.js"></script>
+</body>
+</html>
