@@ -21,7 +21,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            geometry-deps/package-lock.json
       - name: Install dependencies
-        run: npm ci
+        run: npm run setup
       - name: Run tests
         run: npm test

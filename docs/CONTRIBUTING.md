@@ -18,7 +18,7 @@ Para alterações no editor, valide também o fluxo visual correspondente no nav
 - Use commits curtos e convencionais: `feat:`, `fix:`, `refactor:`, `test:`, `docs:` ou `chore:`.
 - Trabalhe em uma branch de tarefa e abra pull request para `main`.
 - Não faça force-push em `main`.
-- O workflow de CI executa `npm ci` e `npm test` em pushes para `main` e pull requests.
+- O workflow de CI executa `npm run setup` e `npm test` em pushes para `main` e pull requests.
 
 ## Antes de enviar
 
