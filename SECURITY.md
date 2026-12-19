@@ -1,6 +1,10 @@
 # Segurança e privacidade
 
-O repositório é privado e deve continuar privado. O sistema lida com planejamento odontológico e pode receber dados clínicos identificáveis; portanto, o GitHub não é armazenamento de casos de pacientes.
+O repositório é público para o desenvolvimento do software e da documentação, mas o sistema pode receber dados clínicos identificáveis. O GitHub não é armazenamento de casos de pacientes. Não compartilhe dados reais, credenciais ou detalhes exploráveis de vulnerabilidades em issues, pull requests ou comentários públicos.
+
+## Relato responsável / Responsible disclosure
+
+Use a opção de reporte privado de vulnerabilidades do GitHub, se estiver disponível neste repositório. Caso contrário, solicite ao mantenedor um canal privado sem publicar detalhes técnicos sensíveis. Include a minimal reproduction with synthetic data only; do not send patient records, credentials, or production access information. Allow the maintainer time to investigate before public disclosure.
 
 ## Nunca versionar
 

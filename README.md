@@ -2,7 +2,11 @@
 
 Editor 3D para planejamento de estruturas protéticas com suporte a camadas STL, tomografia DICOM, marcações, pinos, revisão geométrica e integração opcional com Supabase e Cloudflare R2.
 
-> O repositório é privado: https://github.com/rickteuz/exoarc-protese-club
+[English documentation](README.en.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT (original code)](LICENSE)
+
+Repositório público de código aberto para desenvolvimento e avaliação **não clínica** do motor de planejamento geométrico. O código original é licenciado sob MIT; materiais de terceiros e marcas têm termos próprios em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+[![ExoArc CI](https://github.com/rickteuz/exoarc-protese-club/actions/workflows/ci.yml/badge.svg)](https://github.com/rickteuz/exoarc-protese-club/actions/workflows/ci.yml)
 
 ## Escopo e segurança clínica
 
@@ -102,7 +106,7 @@ npm audit --audit-level=high
 git diff --check
 ```
 
-O GitHub Actions executa `npm ci` e `npm test` em cada push para `main` e pull request. Testes demonstram contratos e regressões do código; não constituem validação clínica, metrológica ou de fabricação.
+O GitHub Actions executa `npm run setup` (dependências da raiz e de `geometry-deps/`) e `npm test` em cada push para `main` e pull request. Testes demonstram contratos e regressões do código; não constituem validação clínica, metrológica ou de fabricação.
 
 ## Organização do projeto
 
@@ -167,4 +171,4 @@ Commits devem ser curtos e convencionais (`feat:`, `fix:`, `test:`, `docs:`, `re
 
 ## Créditos e licença
 
-As bibliotecas mantêm suas próprias licenças. O modelo anatômico e suas derivações seguem a atribuição descrita em [`ATRIBUICAO_MODELO.md`](ATRIBUICAO_MODELO.md). Consulte [`PRODUCT.md`](PRODUCT.md) e [`DESIGN.md`](DESIGN.md) para contexto do produto e da interface.
+O código original está sob a licença [MIT](LICENSE). As bibliotecas e materiais de terceiros mantêm suas próprias licenças; veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). O modelo anatômico e suas derivações seguem a atribuição descrita em [`ATRIBUICAO_MODELO.md`](ATRIBUICAO_MODELO.md). Consulte [`PRODUCT.md`](PRODUCT.md) e [`DESIGN.md`](DESIGN.md) para contexto do produto e da interface.
