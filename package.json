@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "setup": "npm ci && npm ci --prefix geometry-deps",
+    "setup": "npm ci && npm ci --prefix geometry-deps && npm run prepare:static",
     "test": "node --test *.test.mjs",
     "build": "npm run build:portal && npm run build:operations && npm run prepare:static",
     "build:portal": "node scripts/build-portal.mjs",
